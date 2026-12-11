@@ -548,3 +548,135 @@ TEST_CASE ("After a loud burst, a silent tail decays to exact-zero rest with no 
 
     CHECK (TestHelpers::peakAbsolute (buffer) > 1.0e-3f);
 }
+
+//==============================================================================
+// Issue #51: one NaN/Inf input sample must not latch in the recursive state.
+// No case here calls reset() after the poisoned block - that is the point.
+namespace
+{
+    struct PoisonSetup
+    {
+        ClipperVoicing voicing;
+        bool gate;
+        bool enhanced;
+        int oversamplingIndex;
+    };
+
+    void prepareForPoisonTest (OvertureAudioProcessor& processor, const PoisonSetup& setup)
+    {
+        setParam (processor, ParamIDs::voicing, static_cast<float> (setup.voicing));
+        setParam (processor, ParamIDs::gate, setup.gate ? 1.0f : 0.0f);
+        setParam (processor, ParamIDs::clipQuality, setup.enhanced ? 1.0f : 0.0f);
+        setParam (processor, ParamIDs::oversampling, static_cast<float> (setup.oversamplingIndex));
+        setParam (processor, ParamIDs::drive, 24.0f);
+        setParam (processor, ParamIDs::biteAmount, 50.0f);
+        setParam (processor, ParamIDs::biteTilt, -30.0f);
+        setParam (processor, ParamIDs::mix, 70.0f);
+        processor.prepareToPlay (48000.0, 512);
+    }
+
+    // Feeds the same sine to a poisoned and a reference instance; the only
+    // difference is that the reference gets 0 where the other gets `poison`.
+    // Sanitising to 0 therefore has to give sample-identical output.
+    void checkPoisonMatchesZeroedReference (const PoisonSetup& setup, float poison)
+    {
+        OvertureAudioProcessor poisoned, reference;
+        prepareForPoisonTest (poisoned, setup);
+        prepareForPoisonTest (reference, setup);
+
+        juce::MidiBuffer midi;
+        int mismatches = 0;
+
+        for (int block = 0; block < 6; ++block)
+        {
+            juce::AudioBuffer<float> a (2, 512);
+            TestHelpers::fillWithSine (a, 48000.0, 220.0, 0.5f, block * 512);
+            juce::AudioBuffer<float> b (a);
+
+            if (block == 2)
+                for (const int position : { 0, 255, 511 })
+                {
+                    a.setSample (0, position, poison);
+                    b.setSample (0, position, 0.0f);
+                }
+
+            poisoned.processBlock (a, midi);
+            reference.processBlock (b, midi);
+
+            REQUIRE (TestHelpers::allSamplesFinite (a));
+
+            for (int channel = 0; channel < 2; ++channel)
+                for (int sample = 0; sample < 512; ++sample)
+                    if (! juce::exactlyEqual (a.getSample (channel, sample), b.getSample (channel, sample)))
+                        ++mismatches;
+
+            if (block == 5)
+                CHECK (TestHelpers::rms (a) > 0.01);
+        }
+
+        CHECK (mismatches == 0);
+    }
+
+    constexpr float poisonValues[] = { std::numeric_limits<float>::quiet_NaN(),
+                                       std::numeric_limits<float>::infinity(),
+                                       -std::numeric_limits<float>::infinity() };
+
+    constexpr ClipperVoicing allVoicings[] = { ClipperVoicing::softSymmetric,
+                                               ClipperVoicing::asymmetric,
+                                               ClipperVoicing::hardClip,
+                                               ClipperVoicing::feedback };
+}
+
+TEST_CASE ("A NaN/Inf input sample is treated as silence in every voicing", "[robustness][nonfinite]")
+{
+    for (const auto voicing : allVoicings)
+        for (const bool gate : { false, true })
+            for (const bool enhanced : { false, true })
+                for (const auto poison : poisonValues)
+                {
+                    INFO ("voicing " << static_cast<int> (voicing) << " gate " << gate
+                                     << " enhanced " << enhanced << " poison " << poison);
+                    checkPoisonMatchesZeroedReference ({ voicing, gate, enhanced, 1 }, poison);
+                }
+}
+
+TEST_CASE ("A NaN/Inf input sample is treated as silence at every oversampling factor", "[robustness][nonfinite]")
+{
+    for (const int oversamplingIndex : { 0, 1, 2 })
+        for (const auto poison : poisonValues)
+        {
+            INFO ("oversampling index " << oversamplingIndex << " poison " << poison);
+            checkPoisonMatchesZeroedReference ({ ClipperVoicing::softSymmetric, false, true, oversamplingIndex }, poison);
+        }
+}
+
+TEST_CASE ("The engine recovers from a finite sample large enough to overflow its filters", "[robustness][nonfinite]")
+{
+    for (const auto voicing : allVoicings)
+    {
+        INFO ("voicing " << static_cast<int> (voicing));
+
+        OvertureAudioProcessor processor;
+        prepareForPoisonTest (processor, { voicing, false, true, 1 });
+
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> buffer (2, 512);
+
+        // 400 blocks are a little over four seconds, long enough for any
+        // large but finite filter state to decay.
+        for (int block = 0; block < 400; ++block)
+        {
+            TestHelpers::fillWithSine (buffer, 48000.0, 220.0, 0.5f, block * 512);
+
+            if (block == 2)
+                for (int sample = 100; sample < 108; ++sample)
+                    buffer.setSample (0, sample, (sample % 2 == 0 ? 1.0f : -1.0f) * std::numeric_limits<float>::max());
+
+            processor.processBlock (buffer, midi);
+            REQUIRE (TestHelpers::allSamplesFinite (buffer));
+        }
+
+        CHECK (TestHelpers::rms (buffer) > 0.01);
+        CHECK (TestHelpers::peakAbsolute (buffer) < 10.0f);
+    }
+}

@@ -285,6 +285,9 @@ private:
     juce::int64 silentInputStreak = 0;
     bool restFlushed = false;
 
+    // Set by processSubBlock() when the pre-clipper signal is NaN/Inf.
+    bool nonFiniteStateDetected = false;
+
     // The oversampled processing rate (sampleRate * the oversampler's
     // actual factor, e.g. 4x), computed once in prepare() once the
     // oversampler has been (re)constructed - the Bite shelf runs on the
