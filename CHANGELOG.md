@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A single NaN or Inf input sample no longer silences or corrupts the plugin until playback
+  stops** (#51). Non-finite input samples are treated as 0, and the DSP state is reset if an
+  overflow still occurs. No sound change for finite input.
+
 - **Bite Tilt's boost direction applied up to +100 dB of post-clip gain.** The control used a
   single symmetric shelf-gain ceiling for both directions, and that ceiling was the 100 dB the
   **cut** direction needs so a 2nd-order shelf can subsume v0.1's entire 4th-order Tone range.

@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "KneeSoftening.h"
+#include "NonFiniteGuard.h"
 #include "RealtimeCoefficients.h"
 
 namespace
@@ -294,6 +295,11 @@ void OvertureEngine::process (juce::dsp::AudioBlock<float>& block)
     // block, identical to the pre-#13 behaviour.
     const auto chunkLimit = preparedMaxBlockSize > 0 ? preparedMaxBlockSize : numSamples;
 
+    // Issue #51: sanitise before anything (dry capture, gate detector, rest
+    // scan) can see the sample.
+    ovtr::replaceNonFiniteWithZero (block);
+    nonFiniteStateDetected = false;
+
     // Exact-zero rest guarantee (fleet audit class 2b, issue #35): with
     // JUCE_DSP_ENABLE_SNAP_TO_ZERO=0 the juce_dsp filters (Tight HPF, the
     // oversampler's own IIR stages, the shelves) no longer snap their
@@ -334,6 +340,16 @@ void OvertureEngine::process (juce::dsp::AudioBlock<float>& block)
         const auto chunkLength = juce::jmin (chunkLimit, numSamples - offset);
         auto chunk = block.getSubBlock (offset, chunkLength);
         processChunk (chunk);
+    }
+
+    // Second line of defence: finite but extreme input can still overflow a
+    // filter. Drop this block and start again from clean state.
+    if (nonFiniteStateDetected || ovtr::containsNonFinite (block))
+    {
+        reset();
+        block.clear();
+        silentInputStreak = 0;
+        return;
     }
 
     // The dwell guarantees no in-flight audio (the oversampler's and
@@ -480,6 +496,11 @@ void OvertureEngine::processSubBlock (juce::dsp::AudioBlock<float>& block)
 
     tightHighPass.process (context);
     driveGain.process (context);
+
+    // Checked here as well as at the output because the Feedback voicing's
+    // solver maps NaN to 0, which would hide a poisoned Tight high-pass.
+    if (ovtr::containsNonFinite (block))
+        nonFiniteStateDetected = true;
 
     auto oversampledBlock = oversampler->processSamplesUp (block);
     const auto numOversampledSamples = oversampledBlock.getNumSamples();
