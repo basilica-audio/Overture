@@ -1,6 +1,8 @@
 #include "dsp/OvertureEngine.h"
 #include "TestHelpers.h"
 
+#include <limits>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -1169,4 +1171,51 @@ TEST_CASE ("T-E3: gate + Feedback voicing + Enhanced quality survive a 30 s burs
 
     INFO ("median block time: silence " << silentMedian << " us, loud " << loudMedian << " us");
     CHECK (silentMedian < loudMedian * 3.0);
+}
+
+//==============================================================================
+// Issue #52 (OVERTURE-02): NaN/Inf from a damaged preset must not reach a
+// filter coefficient or a smoother.
+TEST_CASE ("Engine setters ignore non-finite values", "[engine][nonfinite]")
+{
+    juce::dsp::ProcessSpec spec { 48000.0, 512, 2 };
+    OvertureEngine poisoned, reference;
+
+    // A bare engine has zero linear gain until the processor pushes its
+    // parameters, so give both engines the same valid settings first.
+    for (auto* engine : { &poisoned, &reference })
+    {
+        engine->setDriveDb (12.0f);
+        engine->setLevelDb (0.0f);
+        engine->setMixProportion (1.0f);
+        engine->prepare (spec);
+    }
+
+    for (const auto bad : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+    {
+        poisoned.setGateThresholdDb (bad);
+        poisoned.setDriveDb (bad);
+        poisoned.setTightFrequencyHz (bad);
+        poisoned.setLevelDb (bad);
+        poisoned.setMixProportion (bad);
+        poisoned.setBiteAmountPercent (bad);
+        poisoned.setKneeSoftenPercent (bad);
+        poisoned.setAsymmetryAmountPercent (bad);
+        poisoned.setBiteTiltPercent (bad);
+    }
+
+    juce::AudioBuffer<float> a (2, 512);
+    TestHelpers::fillWithSine (a, 48000.0, 220.0, 0.5f);
+    juce::AudioBuffer<float> b (a);
+
+    juce::dsp::AudioBlock<float> blockA (a), blockB (b);
+    poisoned.process (blockA);
+    reference.process (blockB);
+
+    CHECK (TestHelpers::allSamplesFinite (a));
+    CHECK (TestHelpers::rms (a) > 0.01);
+
+    for (int channel = 0; channel < 2; ++channel)
+        for (int sample = 0; sample < 512; ++sample)
+            REQUIRE (juce::exactlyEqual (a.getSample (channel, sample), b.getSample (channel, sample)));
 }

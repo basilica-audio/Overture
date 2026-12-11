@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "params/ParameterIds.h"
+#include "TestHelpers.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -566,4 +567,76 @@ TEST_CASE ("T-S5: reported latency is unchanged by any v0.3.0 feature - the gate
         CHECK (loaded.getLatencySamples() == neutral.getLatencySamples());
         CHECK (loaded.getLatencySamples() > 0);
     }
+}
+
+//==============================================================================
+// Issue #52 (OVERTURE-02/03): damaged and hostile state data.
+TEST_CASE ("Non-finite parameter values in a session load as defaults", "[state][nonfinite]")
+{
+    for (const auto* badValue : { "nan", "-nan", "inf", "-inf", "1e999" })
+    {
+        INFO ("value " << badValue);
+
+        juce::XmlElement xml ("PARAMETERS");
+
+        for (const auto* id : { ParamIDs::tone, ParamIDs::drive, ParamIDs::tight, ParamIDs::voicing, ParamIDs::oversampling })
+        {
+            auto* child = xml.createNewChildElement ("PARAM");
+            child->setAttribute ("id", id);
+            child->setAttribute ("value", badValue);
+        }
+
+        juce::MemoryBlock state;
+        juce::AudioProcessor::copyXmlToBinary (xml, state);
+
+        OvertureAudioProcessor processor;
+        processor.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+
+        for (const auto* id : { ParamIDs::drive, ParamIDs::tight, ParamIDs::voicing, ParamIDs::oversampling, ParamIDs::biteTilt })
+        {
+            auto* param = processor.apvts.getParameter (id);
+            REQUIRE (param != nullptr);
+            CHECK (param->getValue() == Catch::Approx (param->getDefaultValue()).margin (1e-5));
+        }
+
+        processor.prepareToPlay (48000.0, 512);
+        juce::AudioBuffer<float> buffer (2, 512);
+        juce::MidiBuffer midi;
+
+        for (int block = 0; block < 4; ++block)
+        {
+            TestHelpers::fillWithSine (buffer, 48000.0, 220.0, 0.5f, block * 512);
+            processor.processBlock (buffer, midi);
+        }
+
+        CHECK (TestHelpers::allSamplesFinite (buffer));
+        CHECK (TestHelpers::rms (buffer) > 0.01);
+    }
+}
+
+TEST_CASE ("Malformed state data leaves the current settings untouched", "[state][robustness]")
+{
+    OvertureAudioProcessor processor;
+    processor.prepareToPlay (48000.0, 512);
+
+    auto* drive = processor.apvts.getParameter (ParamIDs::drive);
+    REQUIRE (drive != nullptr);
+    drive->setValueNotifyingHost (0.75f);
+
+    juce::MemoryBlock valid;
+    processor.getStateInformation (valid);
+
+    juce::MemoryBlock foreign;
+    juce::AudioProcessor::copyXmlToBinary (juce::XmlElement ("SOMETHING_ELSE"), foreign);
+
+    juce::MemoryBlock garbage (1 << 20);
+    garbage.fillWith (0x5a);
+
+    processor.setStateInformation (nullptr, 0);
+    processor.setStateInformation (valid.getData(), 4);
+    processor.setStateInformation (valid.getData(), static_cast<int> (valid.getSize() / 2));
+    processor.setStateInformation (foreign.getData(), static_cast<int> (foreign.getSize()));
+    processor.setStateInformation (garbage.getData(), static_cast<int> (garbage.getSize()));
+
+    CHECK (drive->getValue() == Catch::Approx (0.75f).margin (1e-5));
 }

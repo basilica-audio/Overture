@@ -5,6 +5,8 @@
 
 #include <BinaryData.h>
 
+#include <cmath>
+
 //==============================================================================
 namespace
 {
@@ -66,6 +68,14 @@ namespace
     // Kept in one place so the engine can never be prepared with one set of
     // modes and then processed with another (the Feedback voicing and the
     // gate both carry state that is seeded at prepare time).
+    // A damaged preset or host can put NaN into a choice parameter, and
+    // casting NaN to int is undefined behaviour.
+    int choiceIndex (float value, int maxIndex, int fallback = 0) noexcept
+    {
+        return std::isfinite (value) ? static_cast<int> (juce::jlimit (0.0f, static_cast<float> (maxIndex), value))
+                                     : fallback;
+    }
+
     void pushV3Parameters (OvertureEngine& engine,
                            float gateOn,
                            float thresholdDb,
@@ -76,9 +86,9 @@ namespace
         engine.setGateEnabled (gateOn >= 0.5f);
         engine.setGateThresholdDb (thresholdDb);
         engine.setGateReleaseMode (static_cast<basilica::dsp::NoiseGate::ReleaseMode> (
-            juce::jlimit (0, 2, static_cast<int> (releaseChoice))));
-        engine.setKneeResponseMode (static_cast<KneeResponseMode> (juce::jlimit (0, 1, static_cast<int> (kneeResponse))));
-        engine.setClipQualityMode (static_cast<ClipQualityMode> (juce::jlimit (0, 1, static_cast<int> (clipQuality))));
+            choiceIndex (releaseChoice, 2)));
+        engine.setKneeResponseMode (static_cast<KneeResponseMode> (choiceIndex (kneeResponse, 1)));
+        engine.setClipQualityMode (static_cast<ClipQualityMode> (choiceIndex (clipQuality, 1)));
     }
 }
 
@@ -208,7 +218,7 @@ void OvertureAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     engine.setBiteTiltPercent (biteTiltPercent->load (std::memory_order_relaxed));
     engine.setLevelDb (levelDb->load (std::memory_order_relaxed));
     engine.setMixProportion (mixPercent->load (std::memory_order_relaxed) * 0.01f);
-    engine.setClipperVoicing (static_cast<ClipperVoicing> (static_cast<int> (voicingChoice->load (std::memory_order_relaxed))));
+    engine.setClipperVoicing (static_cast<ClipperVoicing> (choiceIndex (voicingChoice->load (std::memory_order_relaxed), 3)));
 
     pushV3Parameters (engine,
                       gateFlag->load (std::memory_order_relaxed),
@@ -224,7 +234,7 @@ void OvertureAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     // next time the host calls prepareToPlay() (transport stop/start,
     // sample-rate change, etc.), not instantaneously - documented in
     // docs/manual.md.
-    const auto oversamplingChoiceIndex = static_cast<int> (oversamplingChoice->load (std::memory_order_relaxed));
+    const auto oversamplingChoiceIndex = choiceIndex (oversamplingChoice->load (std::memory_order_relaxed), 2, 1);
     engine.setOversamplingFactorPow2 (oversamplingChoiceIndex + 1); // index 0/1/2 -> 2x/4x/8x
 
     engine.prepare (spec);
@@ -280,7 +290,7 @@ void OvertureAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     engine.setAsymmetryAmountPercent (asymmetryAmountPercent->load (std::memory_order_relaxed));
     engine.setBiteTiltPercent (biteTiltPercent->load (std::memory_order_relaxed));
     engine.setLevelDb (levelDb->load (std::memory_order_relaxed));
-    engine.setClipperVoicing (static_cast<ClipperVoicing> (static_cast<int> (voicingChoice->load (std::memory_order_relaxed))));
+    engine.setClipperVoicing (static_cast<ClipperVoicing> (choiceIndex (voicingChoice->load (std::memory_order_relaxed), 3)));
 
     pushV3Parameters (engine,
                       gateFlag->load (std::memory_order_relaxed),
@@ -341,6 +351,18 @@ void OvertureAudioProcessor::setStateInformation (const void* data, int sizeInBy
 
     if (xmlState == nullptr || ! xmlState->hasTagName (apvts.state.getType()))
         return;
+
+    // Drop NaN/Inf values from a damaged session; replaceState() then leaves
+    // those parameters at their defaults. This covers the legacy "tone" too.
+    for (auto* child = xmlState->getFirstChildElement(); child != nullptr;)
+    {
+        auto* next = child->getNextElement();
+
+        if (child->hasTagName ("PARAM") && ! std::isfinite (static_cast<float> (child->getDoubleAttribute ("value"))))
+            xmlState->removeChildElement (child, true);
+
+        child = next;
+    }
 
     // v0.2.0 tolerant, lossy migration of a v0.1-only "tone" (cut-only,
     // 1-8 kHz low-pass) session value into the new bidirectional

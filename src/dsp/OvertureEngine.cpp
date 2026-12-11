@@ -177,6 +177,9 @@ void OvertureEngine::setGateEnabled (bool shouldBeEnabled) noexcept
 
 void OvertureEngine::setGateThresholdDb (float newThresholdDb) noexcept
 {
+    if (! std::isfinite (newThresholdDb))
+        return;
+
     lastGateThresholdDb = newThresholdDb;
     noiseGate.setThresholdDb (static_cast<double> (newThresholdDb));
 }
@@ -213,6 +216,9 @@ void OvertureEngine::setParameterUpdateSubBlockSize (int newSubBlockSize) noexce
 
 void OvertureEngine::setDriveDb (float newDriveDb)
 {
+    if (! std::isfinite (newDriveDb))
+        return;
+
     lastDriveDb = newDriveDb;
     driveGain.setGainDecibels (newDriveDb);
 
@@ -225,41 +231,62 @@ void OvertureEngine::setDriveDb (float newDriveDb)
 
 void OvertureEngine::setTightFrequencyHz (float newFrequencyHz)
 {
+    if (! std::isfinite (newFrequencyHz))
+        return;
+
     lastTightHz = newFrequencyHz;
     tightFrequencySmoothed.setTargetValue (newFrequencyHz);
 }
 
 void OvertureEngine::setLevelDb (float newLevelDb)
 {
+    if (! std::isfinite (newLevelDb))
+        return;
+
     outputLevel.setGainDecibels (newLevelDb);
 }
 
 void OvertureEngine::setMixProportion (float newProportion01)
 {
+    if (! std::isfinite (newProportion01))
+        return;
+
     lastMixProportion = newProportion01;
     mixSmoothed.setTargetValue (newProportion01);
 }
 
 void OvertureEngine::setBiteAmountPercent (float newBiteAmountPercent)
 {
+    if (! std::isfinite (newBiteAmountPercent))
+        return;
+
     lastBiteAmountPercent = newBiteAmountPercent;
     biteAmountSmoothed.setTargetValue (newBiteAmountPercent);
 }
 
 void OvertureEngine::setKneeSoftenPercent (float newKneeSoftenPercent)
 {
+    if (! std::isfinite (newKneeSoftenPercent))
+        return;
+
     lastKneeSoftenPercent = newKneeSoftenPercent;
     kneeSoftenSmoothed.setTargetValue (newKneeSoftenPercent);
 }
 
 void OvertureEngine::setAsymmetryAmountPercent (float newAsymmetryAmountPercent)
 {
+    if (! std::isfinite (newAsymmetryAmountPercent))
+        return;
+
     lastAsymmetryAmountPercent = newAsymmetryAmountPercent;
     asymmetryAmountSmoothed.setTargetValue (newAsymmetryAmountPercent);
 }
 
 void OvertureEngine::setBiteTiltPercent (float newBiteTiltPercent)
 {
+    if (! std::isfinite (newBiteTiltPercent))
+        return;
+
     lastBiteTiltPercent = newBiteTiltPercent;
     biteTiltSmoothed.setTargetValue (newBiteTiltPercent);
 }
