@@ -3,7 +3,7 @@
 Eleven factory presets ship with Overture, embedded via BinaryData from
 `presets/factory/*.json` (M2 preset system, `.scaffold/specs/preset-system-m2.md`
 - `src/presets/PresetManager.{h,cpp}`/`src/presets/PresetBar.{h,cpp}`, copied
-verbatim from the Nave pilot per `docs/design-brief.md`). Eight of the nine
+verbatim from the Nave pilot per `docs/design-brief.md`). Eight of the first nine
 are `docs/design-brief.md`'s own "Factory Presets" table verbatim; the ninth
 (**Default**) is this suite's standard explicit-default pattern, and the last
 two were added in v0.3.0 to exercise the new gate and the new circuit-solved

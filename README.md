@@ -9,10 +9,9 @@
 
 > **Work in progress.** Overture is pre-1.0 and under active development. Binaries for macOS and Windows are available from the [Releases](../../releases) page (macOS builds are signed with a Developer ID certificate, notarized and stapled); building from source works too. Expect breaking changes until v1.0.0 ships (see [Roadmap](#roadmap)).
 
-<!-- ==BEGIN BODY== (plugin engineer: replace this block with What it is / Features / Signal flow / Roadmap) -->
 ## What it is
 
-Overture is a TS-808-style tight overdrive/boost built on JUCE 8, aimed at the pre-amp tightening stage metal guitarists run in front of a high-gain amp: it strips low end before the clipper (the "808 boost" trick) so palm mutes stay tight instead of farting out into the gain stage, then drives an oversampled, selectable-voicing clipper for the actual overdrive character. See [`docs/manual.md`](docs/manual.md) for the full user manual (signal flow, every parameter explained, and usage tips).
+Overture is a TS-808-style tight overdrive/boost (AU, VST3, Standalone) for use in front of a high-gain amp. It removes low end before the clipper so palm mutes stay tight, then drives an oversampled clipper with four selectable voicings. See [`docs/manual.md`](docs/manual.md) for the full user manual (signal flow, every parameter explained, and usage tips).
 
 ## Features
 
@@ -35,7 +34,7 @@ Overture is a TS-808-style tight overdrive/boost built on JUCE 8, aimed at the p
 ## Signal flow
 
 ```
-Input --> Tight (HPF, 20-400 Hz) --> Drive (0-40 dB) --> [oversampled]
+Input --> Gate (optional) --> Tight (HPF, 20-400 Hz) --> Drive (0-40 dB) --> [oversampled]
             Bite shelf (~700 Hz, inside the drive-to-clipper path)
             --> Voicing clipper --> Knee Soften blend
                                                                   |
@@ -52,11 +51,10 @@ See [`docs/architecture.md`](docs/architecture.md) for the full engineering brea
 | Milestone | Description | Status |
 |---|---|---|
 | M0 | Bootstrap - project skeleton, CI, docs | Done |
-| M1 | DSP completion & test coverage - Voicing/Bypass/Oversampling, 4th-order Tone stack, tuned defaults, broadened Catch2 suite | Done |
+| M1 | DSP completion and test coverage - Voicing, Bypass, Oversampling | Done |
 | M2 | Deep-dive DSP rework (Bite/Knee Soften/Asymmetry/Bite Tilt), presets & state recall, i18n frame | Done |
-| M3 | Custom GUI & accessibility | Planned |
-| M4 | Release engineering - signing, notarization, installers, v1.0.0 | Planned |
-<!-- ==END BODY== -->
+| M3 | Custom GUI and accessibility (the Gate, Knee Response and Clip Quality controls are still host-only) | Done |
+| M4 | Release engineering - macOS signing and notarization are in place; installers and v1.0.0 are open | In progress |
 
 ## Documentation
 
