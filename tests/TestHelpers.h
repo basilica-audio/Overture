@@ -180,7 +180,7 @@ namespace TestHelpers
     //
     // Peak-normalised to referencePeakDbfs after synthesis, so the level the
     // gate talks about is exact regardless of how the partials happen to add.
-    juce::AudioBuffer<float> makeReferenceProgramme (double sampleRate,
+    inline juce::AudioBuffer<float> makeReferenceProgramme (double sampleRate,
                                                     double seconds = 2.0,
                                                     float peakDbfs = -12.0f)
     {
@@ -231,7 +231,7 @@ namespace TestHelpers
         return buffer;
     }
 
-    void renderThrough (juce::AudioProcessor& processor, juce::AudioBuffer<float>& buffer, int blockSize)
+    inline void renderThrough (juce::AudioProcessor& processor, juce::AudioBuffer<float>& buffer, int blockSize)
     {
         juce::MidiBuffer midi;
 
