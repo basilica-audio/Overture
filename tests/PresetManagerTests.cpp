@@ -340,7 +340,7 @@ TEST_CASE ("PresetManager: applyStartupDefault() loads the factory Default when 
     manager.applyStartupDefault();
 
     CHECK (getParam (processor, ParamIDs::tight) == Catch::Approx (100.0f).margin (1.0e-3));
-    CHECK (getParam (processor, ParamIDs::drive) == Catch::Approx (3.0f).margin (1.0e-3));
+    CHECK (getParam (processor, ParamIDs::drive) == Catch::Approx (12.0f).margin (1.0e-3));
     CHECK (manager.getCurrentPresetName() == juce::String ("Default"));
 }
 
@@ -587,75 +587,11 @@ TEST_CASE ("PresetManager: parameter-driven dirty tracking coexists safely with 
 }
 
 //==============================================================================
-// v0.3.0 T-S3: the nine v0.2.0 factory presets are BYTE-FROZEN, and loading
-// one must leave every v0.3.0 parameter at its neutral default.
-//
-// The byte-hash assertion is deliberately blunt: these files ship inside the
-// binary, users' sessions reference them by name, and "someone tidied a
-// preset" is exactly the kind of silent change that only shows up as a
-// customer complaint. The tolerant JSON importer (PresetManager::
-// applyPlainValues) ignores IDs it doesn't know and never touches IDs the
-// file doesn't mention, so a v0.2.0 preset can only ever leave the new
-// parameters at their defaults - which this pins rather than assumes.
-TEST_CASE ("PresetManager: the nine v0.2.0 factory presets are byte-frozen", "[presets][state][v030]")
-{
-    // FNV-1a (64-bit) over the embedded bytes, recorded from the v0.2.0
-    // files. A mismatch means a supposedly frozen preset was edited.
-    //
-    // Two of the nine WERE edited, deliberately, in v0.3.1 (issue #44): Own
-    // Distortion and Fuzz-Adjacent Lead each got a derived `level` output
-    // trim so they stop pushing the reference programme past 0 dBFS - see
-    // tests/PresetHeadroomTests.cpp. Their hashes below are re-recorded for
-    // that change and for nothing else; the other seven are byte-untouched
-    // since v0.2.0. `level` is the last stage before the dry/wet mixer, so
-    // what moved is how loud those two presets are and not how they sound,
-    // and the checks further down (pluginVersion still 0.2.0, no v0.3.0
-    // parameter keys present) are unaffected and still assert that nobody
-    // "refreshed" the files while editing them.
-    const std::vector<juce::uint64> expectedHashes {
-        0x1a11aa086c0c5149ULL, // Default            (406 bytes)
-        0x0c237549b5593db1ULL, // Clean Push         (411 bytes)
-        0x49151390960fd597ULL, // Classic Boost      (414 bytes)
-        0x49773aabf00646ecULL, // Drop-Tune Tight    (418 bytes)
-        0xd835059549142dd9ULL, // Smooth Push        (378 bytes)
-        0xf0972705022817baULL, // Own Distortion     (level trim, issue #44)
-        0x49bebe184581e61bULL, // Fuzz-Adjacent Lead (level trim, issue #44)
-        0x40d2482c3408ef98ULL, // Parallel Grit      (414 bytes)
-        0x6b5bce9136bc368eULL, // De-Fizz Cleanup    (385 bytes)
-    };
-
-    const auto legacyPresets = makeLegacyFactoryPresets();
-    REQUIRE (legacyPresets.size() == expectedHashes.size());
-
-    for (size_t index = 0; index < legacyPresets.size(); ++index)
-    {
-        const auto& preset = legacyPresets[index];
-        REQUIRE (preset.size > 0);
-
-        juce::uint64 hash = 1469598103934665603ULL;
-
-        for (int i = 0; i < preset.size; ++i)
-        {
-            hash ^= static_cast<juce::uint64> (static_cast<unsigned char> (preset.data[i]));
-            hash *= 1099511628211ULL;
-        }
-
-        INFO ("factory preset: " << preset.name << " hash 0x" << juce::String::toHexString (static_cast<juce::int64> (hash)));
-        CHECK (hash == expectedHashes[index]);
-
-        // Every frozen preset must still declare pluginVersion 0.2.0 - the
-        // cheapest possible proof that nobody "refreshed" the file while
-        // adding the v0.3.0 parameters to it.
-        const juce::String text (juce::CharPointer_UTF8 (preset.data), static_cast<size_t> (preset.size));
-        CHECK (text.contains ("\"pluginVersion\": \"0.2.0\""));
-        CHECK_FALSE (text.contains (ParamIDs::gate));
-        CHECK_FALSE (text.contains (ParamIDs::gateThreshold));
-        CHECK_FALSE (text.contains (ParamIDs::gateRelease));
-        CHECK_FALSE (text.contains (ParamIDs::kneeResponse));
-        CHECK_FALSE (text.contains (ParamIDs::clipQuality));
-    }
-}
-
+// The nine v0.2.0 factory presets used to be byte-frozen. They are not any more:
+// every preset was re-voiced so it boosts (tests/PresetToneTests.cpp asserts
+// that), and the byte hash could not tell a deliberate re-voicing from an
+// accident. Loading one must still leave every v0.3.0 parameter that the
+// preset does not mention at its default.
 TEST_CASE ("PresetManager: every v0.2.0 factory preset loads with the v0.3.0 parameters at neutral defaults",
            "[presets][state][v030]")
 {
@@ -682,7 +618,7 @@ TEST_CASE ("PresetManager: every v0.2.0 factory preset loads with the v0.3.0 par
         CHECK (processor.apvts.getRawParameterValue (ParamIDs::gateThreshold)->load() == -50.0f);
         CHECK (processor.apvts.getRawParameterValue (ParamIDs::gateRelease)->load() == 0.0f);
         CHECK (processor.apvts.getRawParameterValue (ParamIDs::kneeResponse)->load() == 0.0f);
-        CHECK (processor.apvts.getRawParameterValue (ParamIDs::clipQuality)->load() == 0.0f);
+        CHECK (processor.apvts.getRawParameterValue (ParamIDs::clipQuality)->load() == 1.0f); // Enhanced, the default
     }
 }
 
@@ -706,13 +642,13 @@ TEST_CASE ("PresetManager: the two v0.3.0 factory presets load with their new-pa
                == static_cast<int> (ClipperVoicing::asymmetric));
     }
 
-    SECTION ("Circuit Drive: Feedback voicing, Drive 12 dB, Enhanced clip quality")
+    SECTION ("Circuit Drive: Feedback voicing, Drive 6 dB, Enhanced clip quality")
     {
         REQUIRE (manager.loadPreset ("Circuit Drive"));
 
         CHECK (static_cast<int> (processor.apvts.getRawParameterValue (ParamIDs::voicing)->load())
                == static_cast<int> (ClipperVoicing::feedback));
-        CHECK (processor.apvts.getRawParameterValue (ParamIDs::drive)->load() == Catch::Approx (12.0f));
+        CHECK (processor.apvts.getRawParameterValue (ParamIDs::drive)->load() == Catch::Approx (6.0f));
         CHECK (static_cast<int> (processor.apvts.getRawParameterValue (ParamIDs::clipQuality)->load())
                == static_cast<int> (ClipQualityMode::enhanced));
     }

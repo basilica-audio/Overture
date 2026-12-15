@@ -88,9 +88,9 @@ TEST_CASE ("Processor instantiates with the expected parameters", "[processor][p
         checkFloatRange (apvts, ParamIDs::tight, 20.0f, 400.0f);
     }
 
-    SECTION ("Drive: clipper input gain defaults and range (v0.2.0: default 8 -> 3 dB)")
+    SECTION ("Drive: clipper input gain defaults and range (default 12 dB so the defaults boost)")
     {
-        checkFloatDefault (apvts, ParamIDs::drive, 3.0f);
+        checkFloatDefault (apvts, ParamIDs::drive, 12.0f);
         checkFloatRange (apvts, ParamIDs::drive, 0.0f, 40.0f);
     }
 
@@ -120,7 +120,7 @@ TEST_CASE ("Processor instantiates with the expected parameters", "[processor][p
 
     SECTION ("Level: output trim defaults and range")
     {
-        checkFloatDefault (apvts, ParamIDs::level, 0.0f);
+        checkFloatDefault (apvts, ParamIDs::level, 2.6f);
         checkFloatRange (apvts, ParamIDs::level, -24.0f, 24.0f);
     }
 
@@ -199,12 +199,12 @@ TEST_CASE ("Processor instantiates with the expected parameters", "[processor][p
         CHECK (static_cast<int> (KneeResponseMode::signal) == 1);
     }
 
-    SECTION ("Clip Quality: two choices, defaults to the bit-identical Classic path (index 0)")
+    SECTION ("Clip Quality: two choices, defaults to Enhanced (index 1)")
     {
         auto* param = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (ParamIDs::clipQuality));
         REQUIRE (param != nullptr);
         CHECK (param->choices.size() == 2);
-        CHECK (param->getIndex() == 0);
+        CHECK (param->getIndex() == 1);
         CHECK (param->choices[0] == juce::String ("Classic"));
         CHECK (param->choices[1] == juce::String ("Enhanced"));
         CHECK (static_cast<int> (ClipQualityMode::classic) == 0);

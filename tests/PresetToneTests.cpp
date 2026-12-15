@@ -1,9 +1,12 @@
 #include "PluginProcessor.h"
+#include "params/ParameterIds.h"
 #include "TestHelpers.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <iostream>
 #include <vector>
 
 // Tone gates for the defaults and the factory presets.
@@ -78,7 +81,7 @@ namespace
     }
 
     // `presetName` empty renders the parameter defaults.
-    juce::AudioBuffer<float> render (const juce::String& presetName, juce::AudioBuffer<float> input)
+    juce::AudioBuffer<float> render (const juce::String& presetName, juce::AudioBuffer<float> input, bool forceGateOff = false)
     {
         OvertureAudioProcessor processor;
 
@@ -89,11 +92,35 @@ namespace
                 if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
                     ranged->setValueNotifyingHost (ranged->getDefaultValue());
 
+        // The small-signal measurement sits at -60 dBFS, below any sensible gate
+        // threshold; the gate is a separate feature and would read as -inf.
+        if (forceGateOff)
+            setParameter (processor, ParamIDs::gate, 0.0f);
+
         processor.setPlayConfigDetails (2, 2, sampleRate, blockSize);
         processor.prepareToPlay (sampleRate, blockSize);
         processor.reset();
         TestHelpers::renderThrough (processor, input, blockSize);
         REQUIRE (TestHelpers::allSamplesFinite (input));
+        return input;
+    }
+
+    juce::AudioBuffer<float> renderWith (const std::vector<std::pair<juce::String, float>>& values,
+                                         juce::AudioBuffer<float> input)
+    {
+        OvertureAudioProcessor processor;
+
+        for (auto* parameter : processor.getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
+                ranged->setValueNotifyingHost (ranged->getDefaultValue());
+
+        for (const auto& [id, value] : values)
+            setParameter (processor, id, value);
+
+        processor.setPlayConfigDetails (2, 2, sampleRate, blockSize);
+        processor.prepareToPlay (sampleRate, blockSize);
+        processor.reset();
+        TestHelpers::renderThrough (processor, input, blockSize);
         return input;
     }
 
@@ -115,7 +142,7 @@ namespace
         juce::AudioBuffer<float> sine (2, static_cast<int> (sampleRate));
         TestHelpers::fillWithSine (sine, sampleRate, frequencyHz, juce::Decibels::decibelsToGain (-60.0f));
         const auto inputRms = rmsOfTail (sine);
-        const auto out = render (presetName, sine);
+        const auto out = render (presetName, sine, true);
         return juce::Decibels::gainToDecibels (rmsOfTail (out) / inputRms);
     }
 
@@ -167,14 +194,159 @@ TEST_CASE ("Tone table: defaults and every factory preset", "[.tone-table]")
 {
     auto print = [] (const ToneRow& row)
     {
-        WARN (row.name << " | 100 Hz " << juce::String (row.gain100, 1) << " dB | 1 kHz " << juce::String (row.gain1k, 1)
+        std::cout << row.name << " | 100 Hz " << juce::String (row.gain100, 1) << " dB | 1 kHz " << juce::String (row.gain1k, 1)
                        << " dB | 3 kHz " << juce::String (row.gain3k, 1) << " dB | chug RMS " << juce::String (row.chugDeltaDb, 1)
                        << " dB | programme RMS " << juce::String (row.programmeDeltaDb, 1) << " dB | peak "
-                       << juce::String (row.programmePeakDb, 1) << " dBFS");
+                       << juce::String (row.programmePeakDb, 1) << " dBFS" << std::endl;
     };
 
     print (measure ({}));
 
     for (const auto& name : boostPresetNames())
         print (measure (name));
+}
+
+//==============================================================================
+// The gates.
+
+TEST_CASE ("A freshly inserted Overture boosts: the defaults gain level and keep the peak below full scale",
+           "[tone][defaults]")
+{
+    const auto row = measure ({});
+
+    INFO ("1 kHz small-signal gain " << row.gain1k << " dB, chug RMS " << row.chugDeltaDb
+          << " dB, programme RMS " << row.programmeDeltaDb << " dB, programme peak " << row.programmePeakDb << " dBFS");
+
+    // Before the change: +1.0 dB at 1 kHz, chug RMS -10.3 dB, programme RMS -3.2 dB.
+    CHECK (row.gain1k >= 6.0);
+    CHECK (row.chugDeltaDb > -0.25);
+    CHECK (row.programmeDeltaDb >= 3.0);
+    CHECK (row.programmePeakDb < 0.0);
+
+    // A golden-render regression with tolerance: these are the recorded values,
+    // so a voicing or gain-staging change that moves the default sound by more
+    // than half a dB fails here instead of passing silently.
+    CHECK (row.gain1k == Catch::Approx (12.6).margin (0.5));
+    CHECK (row.chugDeltaDb == Catch::Approx (0.9).margin (0.5));
+    CHECK (row.programmeDeltaDb == Catch::Approx (7.4).margin (0.5));
+    CHECK (row.programmePeakDb == Catch::Approx (-0.3).margin (0.5));
+}
+
+TEST_CASE ("Every factory preset boosts and stays below full scale", "[tone][presets]")
+{
+    const auto names = boostPresetNames();
+    CHECK (names.size() == 11);
+
+    for (const auto& name : names)
+    {
+        const auto row = measure (name);
+
+        INFO (name << ": 1 kHz " << row.gain1k << " dB, chug RMS " << row.chugDeltaDb << " dB, programme RMS "
+                   << row.programmeDeltaDb << " dB, peak " << row.programmePeakDb << " dBFS");
+
+        CHECK (row.gain1k >= 6.0);
+        CHECK (row.chugDeltaDb > -0.25);
+        CHECK (row.programmeDeltaDb >= 3.0);
+        CHECK (row.programmePeakDb < 0.0);
+    }
+}
+
+TEST_CASE ("No two factory presets are the same setting", "[tone][presets]")
+{
+    OvertureAudioProcessor processor;
+    std::vector<std::pair<juce::String, std::vector<float>>> settings;
+
+    for (const auto& name : boostPresetNames())
+    {
+        REQUIRE (processor.presetManager.loadPreset (name));
+
+        std::vector<float> values;
+
+        for (auto* parameter : processor.getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
+                values.push_back (ranged->convertFrom0to1 (ranged->getValue()));
+
+        for (const auto& [otherName, otherValues] : settings)
+        {
+            INFO (name << " and " << otherName << " carry identical parameter values");
+            CHECK (values != otherValues);
+        }
+
+        settings.emplace_back (name, std::move (values));
+    }
+}
+
+// Hidden exploration case: `./Tests "[.tone-sweep]"` sweeps Drive for a voicing
+// at Level 0 and prints the Level that puts the reference programme's peak at
+// -0.3 dBFS, with the chug RMS change at that Level. How the new defaults were
+// chosen.
+TEST_CASE ("Tone sweep: Drive versus the Level that fills the headroom", "[.tone-sweep]")
+{
+    const auto chug = makeChug();
+    const auto programme = TestHelpers::makeReferenceProgramme (sampleRate);
+
+    for (const int voicing : { 0, 1, 2, 3 })
+        for (const float drive : { 0.0f, 3.0f, 6.0f, 9.0f, 12.0f, 15.0f, 20.0f })
+        {
+            const std::vector<std::pair<juce::String, float>> values {
+                { ParamIDs::voicing, static_cast<float> (voicing) }, { ParamIDs::drive, drive },
+                { ParamIDs::clipQuality, 1.0f }, { ParamIDs::level, 0.0f } };
+
+            const auto peak = juce::Decibels::gainToDecibels (
+                static_cast<double> (TestHelpers::peakAbsolute (renderWith (values, programme))));
+            const auto level = -0.3 - peak;
+            const auto chugOut = renderWith (values, chug);
+            const auto chugDelta = juce::Decibels::gainToDecibels (TestHelpers::rms (chugOut) / TestHelpers::rms (chug)) + level;
+            const auto progOut = renderWith (values, programme);
+            const auto progDelta = juce::Decibels::gainToDecibels (TestHelpers::rms (progOut) / TestHelpers::rms (programme)) + level;
+
+            std::cout << "voicing " << voicing << " drive " << drive << " | level for -0.3 dBFS peak "
+                      << juce::String (level, 1) << " | chug RMS " << juce::String (chugDelta, 1)
+                      << " | programme RMS " << juce::String (progDelta, 1) << std::endl;
+        }
+}
+
+// Hidden exploration case: candidate settings for the factory presets. Prints
+// the Level that puts the reference programme's peak at -0.3 dBFS and the
+// resulting small-signal gain at 1 kHz, chug RMS change and programme RMS change.
+TEST_CASE ("Tone candidates: factory preset settings", "[.tone-candidates]")
+{
+    using Values = std::vector<std::pair<juce::String, float>>;
+    const auto chug = makeChug();
+    const auto programme = TestHelpers::makeReferenceProgramme (sampleRate);
+
+    juce::AudioBuffer<float> sine (2, static_cast<int> (sampleRate));
+    TestHelpers::fillWithSine (sine, sampleRate, 1000.0, juce::Decibels::decibelsToGain (-60.0f));
+    const auto sineRms = rmsOfTail (sine);
+
+    const std::vector<std::pair<juce::String, Values>> candidates {
+        { "Drop-Tune Tight a", { { ParamIDs::drive, 20 }, { ParamIDs::tight, 200 }, { ParamIDs::biteAmount, 80 }, { ParamIDs::kneeSoften, 30 }, { ParamIDs::biteTilt, -3 } } },
+        { "Drop-Tune Tight b", { { ParamIDs::drive, 24 }, { ParamIDs::tight, 180 }, { ParamIDs::biteAmount, 80 }, { ParamIDs::kneeSoften, 30 }, { ParamIDs::biteTilt, -3 } } },
+        { "Tight Rhythm Gate a", { { ParamIDs::drive, 18 }, { ParamIDs::tight, 150 }, { ParamIDs::biteAmount, 80 }, { ParamIDs::kneeSoften, 30 }, { ParamIDs::biteTilt, -2 }, { ParamIDs::gate, 1 }, { ParamIDs::gateThreshold, -45 }, { ParamIDs::kneeResponse, 1 } } },
+        { "Tight Rhythm Gate b", { { ParamIDs::drive, 22 }, { ParamIDs::tight, 150 }, { ParamIDs::biteAmount, 80 }, { ParamIDs::kneeSoften, 30 }, { ParamIDs::biteTilt, -2 }, { ParamIDs::gate, 1 }, { ParamIDs::gateThreshold, -45 }, { ParamIDs::kneeResponse, 1 } } },
+        { "Own Distortion", { { ParamIDs::voicing, 2 }, { ParamIDs::drive, 22 }, { ParamIDs::tight, 120 }, { ParamIDs::biteAmount, 40 }, { ParamIDs::kneeSoften, 60 }, { ParamIDs::biteTilt, 10 } } },
+        { "Fuzz-Adjacent Lead", { { ParamIDs::voicing, 2 }, { ParamIDs::drive, 30 }, { ParamIDs::tight, 150 }, { ParamIDs::biteAmount, 25 }, { ParamIDs::kneeSoften, 70 }, { ParamIDs::biteTilt, 25 } } },
+    };
+
+    for (const auto& [name, values] : candidates)
+    {
+        Values withEnhanced = values;
+        withEnhanced.push_back ({ ParamIDs::clipQuality, 1.0f });
+        withEnhanced.push_back ({ ParamIDs::level, 0.0f });
+
+        const auto peak = juce::Decibels::gainToDecibels (
+            static_cast<double> (TestHelpers::peakAbsolute (renderWith (withEnhanced, programme))));
+        const auto level = std::round ((-0.3 - peak) * 100.0) / 100.0;
+
+        auto withGateOff = withEnhanced;
+        withGateOff.push_back ({ ParamIDs::gate, 0.0f });
+        const auto gain1k = juce::Decibels::gainToDecibels (rmsOfTail (renderWith (withGateOff, sine)) / sineRms) + level;
+
+        const auto chugDelta = juce::Decibels::gainToDecibels (TestHelpers::rms (renderWith (withEnhanced, chug)) / TestHelpers::rms (chug)) + level;
+        const auto progDelta = juce::Decibels::gainToDecibels (TestHelpers::rms (renderWith (withEnhanced, programme)) / TestHelpers::rms (programme)) + level;
+
+        std::cout << name << " | level " << juce::String (level, 2) << " | 1 kHz " << juce::String (gain1k, 1)
+                  << " | chug RMS " << juce::String (chugDelta, 1) << " | programme RMS " << juce::String (progDelta, 1)
+                  << std::endl;
+    }
 }

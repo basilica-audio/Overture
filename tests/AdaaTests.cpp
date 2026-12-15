@@ -24,9 +24,8 @@
 //         measure nothing.
 //   T-A2  It does NOT change the tone. Measured as H1..H5 magnitudes at a
 //         frequency low enough that aliasing is irrelevant.
-//   T-A3  It removes the asymmetric voicing's programme-dependent DC, while
-//         Classic provably keeps it (asserted non-zero, so the two paths are
-//         shown to differ only where intended).
+//   T-A3  The DC blocker removes the asymmetric voicing's programme-dependent
+//         DC in both Clip Quality modes.
 namespace
 {
     // FFT magnitude spectrum, Blackman-Harris windowed
@@ -306,8 +305,8 @@ TEST_CASE ("T-A2 (epsilon branch): a flat input segment produces no NaN or spike
 
 //==============================================================================
 // T-A3
-TEST_CASE ("T-A3: the DC blocker removes the asymmetric voicing's programme-dependent DC, and "
-           "Classic provably keeps it",
+TEST_CASE ("T-A3: the DC blocker removes the asymmetric voicing's programme-dependent DC in both "
+           "Clip Quality modes",
            "[adaa][v030][dsp]")
 {
     // 187.5 Hz is exactly 256 samples per cycle at 48 kHz, and the averaging
@@ -334,11 +333,10 @@ TEST_CASE ("T-A3: the DC blocker removes the asymmetric voicing's programme-depe
 
     CHECK (enhancedDcDb < -80.0);
 
-    // Classic keeps its legacy, DC-bearing output. This is the assertion
-    // that proves the two paths differ only where they are meant to - a
-    // near-zero reading here would mean the DC blocker leaked into the
-    // bit-identical path.
-    CHECK (std::abs (classicDc) > 1.0e-3);
+    // The DC blocker is unconditional since the boost-defaults change: the
+    // Classic path used to skip it and leave about -24 dBFS of DC at the knee.
+    const auto classicDcDb = 20.0 * std::log10 (std::abs (classicDc) + 1.0e-30);
+    CHECK (classicDcDb < -80.0);
 }
 
 TEST_CASE ("T-A3: the Feedback voicing always runs the DC blocker, whatever the Clip Quality setting",

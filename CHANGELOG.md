@@ -17,6 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the thinned x86_64 slice) and `auval -strict` in CI. Catch2 moves from v3.15.2 to v3.16.1 in
   the same change (test-only dependency).
 
+### Changed
+
+- **The defaults and the factory presets now boost.** SOUND-CHANGING at the default settings
+  and in every factory preset (not for a saved session, see below). At the old defaults
+  (Drive 3 dB, Level 0 dB) the plug-in attenuated the guitar: +1.0 dB at 1 kHz for a quiet
+  signal and 10.3 dB LESS RMS than went in on a palm-muted drop-C chug. Now Drive is 12 dB and
+  Level +2.6 dB, which gives +12.6 dB at 1 kHz, +0.9 dB chug RMS and +7.4 dB RMS on the
+  reference programme, with its peak at -0.3 dBFS for a -12 dBFS input. All eleven factory
+  presets were re-voiced the same way (per-preset before/after table in `docs/presets.md`);
+  *Classic Boost* is no longer a copy of *Default*.
+- **Clip Quality defaults to Enhanced, and the DC blocker always runs.** SOUND-CHANGING for the
+  Classic clipper only by removing programme-dependent DC (about -24 dBFS at the knee with
+  Asymmetry 40 %). Enhanced cuts Hard Clip aliasing by 23 to 26 dB. A session saved by a build
+  before Clip Quality existed loads on Classic and keeps its clipper; a session that stores the
+  value keeps it.
+- Tests: the bit-identity hashes of the Classic path and the byte-frozen factory presets are
+  replaced by tone gates (`tests/PresetToneTests.cpp`: gain at 1 kHz, chug RMS, programme RMS
+  and peak for the defaults and every preset) and tolerance-based level goldens.
+
 ### Added
 
 - **A factory-preset headroom gate** (`tests/PresetHeadroomTests.cpp`). Every shipped factory
