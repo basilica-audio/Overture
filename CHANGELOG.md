@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   *Classic Boost* is no longer a copy of *Default*.
 - **Clip Quality defaults to Enhanced, and the DC blocker always runs.** SOUND-CHANGING for the
   Classic clipper only by removing programme-dependent DC (about -24 dBFS at the knee with
-  Asymmetry 40 %). Enhanced cuts Hard Clip aliasing by 23 to 26 dB. A session saved by a build
+  Asymmetry 40 %). Enhanced cuts alias energy by about 20 dB at 2x oversampling (`tests/AdaaTests.cpp` T-A1). A session saved by a build
   before Clip Quality existed loads on Classic and keeps its clipper; a session that stores the
   value keeps it.
 - Tests: the bit-identity hashes of the Classic path and the byte-frozen factory presets are
