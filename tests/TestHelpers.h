@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_audio_processors/juce_audio_processors.h>
 
 #include <cmath>
 
@@ -156,5 +157,89 @@ namespace TestHelpers
         }
 
         return best;
+    }
+
+    //==========================================================================
+    // The fleet reference programme signal.
+    //
+    // Four plucked notes, each a harmonic series with 1/n partial amplitudes, a
+    // 3 ms pick attack and a 900 ms decay, with the upper partials decaying
+    // faster than the fundamental as a real string does. Deterministic and
+    // repeatable, which a recording could not be inside a test suite.
+    //
+    // The four fundamentals span E1 (41.203 Hz) to A5 (880.000 Hz), and twelve
+    // harmonics per note carry content up to 10.6 kHz - so the signal exercises
+    // the full band this plugin shapes rather than only the middle of it.
+    //
+    // The same reference is used for every plugin in the suite, deliberately.
+    // What this gate measures is a PEAK against full scale, which no plugin's
+    // domain makes materially easier or harder at a fixed input peak, and using
+    // one signal across all thirteen is what makes their headroom numbers
+    // comparable to each other at all. A domain-specific reference would buy
+    // realism this particular assertion does not need, and cost that comparison.
+    //
+    // Peak-normalised to referencePeakDbfs after synthesis, so the level the
+    // gate talks about is exact regardless of how the partials happen to add.
+    juce::AudioBuffer<float> makeReferenceProgramme (double sampleRate,
+                                                    double seconds = 2.0,
+                                                    float peakDbfs = -12.0f)
+    {
+        const auto numSamples = static_cast<int> (seconds * sampleRate);
+        juce::AudioBuffer<float> buffer (2, numSamples);
+        buffer.clear();
+
+        const double notes[] = { 41.203, 110.000, 293.665, 880.000 }; // E1, A2, D4, A5
+        const auto noteCount = static_cast<int> (std::size (notes));
+        const auto noteSamples = numSamples / noteCount;
+
+        for (int noteIndex = 0; noteIndex < noteCount; ++noteIndex)
+        {
+            const auto fundamental = notes[noteIndex];
+            const auto start = noteIndex * noteSamples;
+
+            for (int sample = 0; sample < noteSamples; ++sample)
+            {
+                const auto t = static_cast<double> (sample) / sampleRate;
+                const auto envelope = (1.0 - std::exp (-t / 0.003)) * std::exp (-t / 0.9);
+
+                double value = 0.0;
+
+                for (int harmonic = 1; harmonic <= 12; ++harmonic)
+                {
+                    const auto frequency = fundamental * static_cast<double> (harmonic);
+
+                    if (frequency >= 0.45 * sampleRate)
+                        break;
+
+                    const auto harmonicDecay = std::exp (-t * static_cast<double> (harmonic) / 2.5);
+                    value += (1.0 / static_cast<double> (harmonic)) * harmonicDecay
+                                 * std::sin (juce::MathConstants<double>::twoPi * frequency * t);
+                }
+
+                const auto out = static_cast<float> (envelope * value);
+
+                for (int channel = 0; channel < 2; ++channel)
+                    buffer.setSample (channel, start + sample, out);
+            }
+        }
+
+        const auto peak = buffer.getMagnitude (0, numSamples);
+
+        if (peak > 0.0f)
+            buffer.applyGain (juce::Decibels::decibelsToGain (peakDbfs) / peak);
+
+        return buffer;
+    }
+
+    void renderThrough (juce::AudioProcessor& processor, juce::AudioBuffer<float>& buffer, int blockSize)
+    {
+        juce::MidiBuffer midi;
+
+        for (int position = 0; position < buffer.getNumSamples(); position += blockSize)
+        {
+            const auto thisBlock = juce::jmin (blockSize, buffer.getNumSamples() - position);
+            juce::AudioBuffer<float> block (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), position, thisBlock);
+            processor.processBlock (block, midi);
+        }
     }
 }
