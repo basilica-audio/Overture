@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Asymmetry 40 %). Enhanced cuts alias energy by about 20 dB at 2x oversampling (`tests/AdaaTests.cpp` T-A1). A session saved by a build
   before Clip Quality existed loads on Classic and keeps its clipper; a session that stores the
   value keeps it.
+- **Bite Tilt is symmetric: 0.15 dB of shelf per percent in both directions, +/-15 dB at the ends.**
+  SOUND-CHANGING for Bite Tilt below -15 % and every positive value. Before, the cut side gave
+  1 dB per percent (ceiling 100 dB) and the boost side 0.12 dB: -25 % cut 12.5 dB at 3 kHz while
+  +25 % boosted 1.5 dB, and -100 % put the -3 dB point at 171 Hz, so half the knob was a mute.
+  A session saved before this change (stateSchema 3 and older) is migrated on load to the same
+  shelf gain on the new taper, clamped at -100 % / +100 %: -6 % becomes -40 %, -3 % becomes
+  -20 %, +25 % becomes +20 %; anything beyond -15 % becomes -100 %. The state schema is now 4.
+  Factory presets were rescaled the same way.
 - Tests: the bit-identity hashes of the Classic path and the byte-frozen factory presets are
   replaced by tone gates (`tests/PresetToneTests.cpp`: gain at 1 kHz, chug RMS, programme RMS
   and peak for the defaults and every preset) and tolerance-based level goldens.

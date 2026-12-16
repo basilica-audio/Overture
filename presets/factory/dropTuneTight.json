@@ -11,7 +11,7 @@
     "biteAmount": 80.0,
     "kneeSoften": 30.0,
     "asymmetryAmount": 40.0,
-    "biteTilt": -3.0,
+    "biteTilt": -20.0,
     "level": -1.3,
     "mix": 100.0,
     "clipQuality": 1

@@ -68,10 +68,12 @@ public:
     //                     the attribute exists so future migrations can
     //                     branch on it deterministically instead of
     //                     sniffing for the presence of individual params)
+    //   "4"               Bite Tilt on the symmetric +/-15 dB taper; older
+    //                     values are migrated on load
     //
     // See setStateInformation() and tests/StateTests.cpp (T-S1/T-S4).
     static constexpr const char* stateSchemaAttribute = "stateSchema";
-    static constexpr int currentStateSchemaVersion = 3;
+    static constexpr int currentStateSchemaVersion = 4;
 
     juce::AudioProcessorValueTreeState apvts;
 

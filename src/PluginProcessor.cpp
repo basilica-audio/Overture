@@ -70,6 +70,17 @@ namespace
     // gate both carry state that is seeded at prepare time).
     // A damaged preset or host can put NaN into a choice parameter, and
     // casting NaN to int is undefined behaviour.
+    // Bite Tilt before stateSchema 4: the cut side applied 1 dB of shelf gain per
+    // percent and the boost side 0.12 dB per percent. Now both sides are 0.15 dB
+    // per percent. A saved value keeps the shelf gain it had (equal gain at the
+    // 3 kHz corner's asymptote), clamped to the new range, so -6 % old (6 dB)
+    // becomes -40 %, and anything beyond -15 % old becomes -100 %.
+    float migrateLegacyBiteTilt (float legacyPercent)
+    {
+        const auto legacyShelfDb = legacyPercent < 0.0f ? legacyPercent : legacyPercent * 0.12f;
+        return juce::jlimit (-100.0f, 100.0f, legacyShelfDb / OvertureEngine::getBiteTiltMaxDb() * 100.0f);
+    }
+
     int choiceIndex (float value, int maxIndex, int fallback = 0) noexcept
     {
         return std::isfinite (value) ? static_cast<int> (juce::jlimit (0.0f, static_cast<float> (maxIndex), value))
@@ -406,15 +417,31 @@ void OvertureAudioProcessor::setStateInformation (const void* data, int sizeInBy
         if (child->hasTagName ("PARAM") && child->getStringAttribute ("id") == juce::String (ParamIDs::clipQuality))
             hasClipQuality = true;
 
+    // Sessions older than schema 4 carry Bite Tilt on the old taper.
+    const auto savedSchema = xmlState->getIntAttribute (stateSchemaAttribute, 0);
+    const auto isLegacySchema = savedSchema < 4;
+    auto legacyBiteTilt = 0.0f;
+
+    if (isLegacySchema)
+    {
+        legacyBiteTilt = shouldApplyMigratedBiteTilt ? migratedBiteTiltPercent : 0.0f;
+
+        if (! shouldApplyMigratedBiteTilt)
+            for (auto* child : xmlState->getChildIterator())
+                if (child->hasTagName ("PARAM") && child->getStringAttribute ("id") == juce::String (ParamIDs::biteTilt))
+                    legacyBiteTilt = static_cast<float> (child->getDoubleAttribute ("value"));
+    }
+
     apvts.replaceState (juce::ValueTree::fromXml (*xmlState));
+
+    if (isLegacySchema)
+        if (auto* biteTiltParam = apvts.getParameter (ParamIDs::biteTilt))
+            biteTiltParam->setValueNotifyingHost (biteTiltParam->convertTo0to1 (migrateLegacyBiteTilt (legacyBiteTilt)));
 
     if (! hasClipQuality)
         if (auto* clipQualityParam = apvts.getParameter (ParamIDs::clipQuality))
             clipQualityParam->setValueNotifyingHost (clipQualityParam->convertTo0to1 (0.0f));
 
-    if (shouldApplyMigratedBiteTilt)
-        if (auto* biteTiltParam = apvts.getParameter (ParamIDs::biteTilt))
-            biteTiltParam->setValueNotifyingHost (biteTiltParam->convertTo0to1 (migratedBiteTiltPercent));
 }
 
 //==============================================================================

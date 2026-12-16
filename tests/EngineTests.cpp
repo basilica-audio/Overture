@@ -271,7 +271,7 @@ TEST_CASE ("Bite Tilt: positive values brighten content above the corner relativ
     CHECK (boostedDb > flatDb + 1.0); // measurable boost above flat, not just noise
 }
 
-TEST_CASE ("Bite Tilt: the boost direction is bounded at +12 dB, so a positive tilt cannot run away "
+TEST_CASE ("Bite Tilt: the boost direction is bounded at +15 dB, so a positive tilt cannot run away "
            "with the output level",
            "[dsp][engine][bitetilt][headroom]")
 {
@@ -293,7 +293,7 @@ TEST_CASE ("Bite Tilt: the boost direction is bounded at +12 dB, so a positive t
     // from below and never peaks above it. The realised boost is therefore
     // bounded by the nominal ceiling at EVERY frequency, at every setting,
     // which is what the sweep below asserts.
-    constexpr double ceilingDb = 12.0; // OvertureEngine::biteTiltMaxBoostDb
+    constexpr double ceilingDb = 15.0; // OvertureEngine::biteTiltMaxDb
     constexpr double numericToleranceDb = 0.1;
 
     const auto boostAt = [] (float tiltPercent, double frequencyHz)
@@ -321,36 +321,35 @@ TEST_CASE ("Bite Tilt: the boost direction is bounded at +12 dB, so a positive t
     CHECK (boostAt (50.0f, 12000.0) > boostAt (25.0f, 12000.0) + 1.0);
 }
 
-TEST_CASE ("Bite Tilt: fully-negative (-100%) subsumes v0.1's entire cut-only Tone range - "
-           "at least as dark as v0.1's fully-closed Tone at the same test frequency",
-           "[dsp][engine][bitetilt][backcompat]")
+TEST_CASE ("Bite Tilt: the cut and boost halves of the knob are mirror images, and -100% leaves the "
+           "lower mids alone",
+           "[dsp][engine][bitetilt][taper]")
 {
-    // v0.1's Tone was a 4th-order Butterworth low-pass, built as two
-    // cascaded 2nd-order sections sharing a cutoff (see the retired
-    // toneFilterQ1/Q2 constants this reconstructs directly via JUCE's
-    // allocating - fine here, this is test setup, not audio-thread code -
-    // IIR::Coefficients::makeLowPass, matching OvertureEngine.cpp's v0.1
-    // priming exactly). "Fully-closed" is the v0.1 Tone parameter's range
-    // minimum, 1000 Hz. This test computes that legacy filter's own
-    // magnitude response directly (juce::dsp::IIR::Coefficients::
-    // getMagnitudeForFrequency(), JUCE 8.0.14) rather than hardcoding a
-    // specific dB figure, so it stays correct even if the exact
-    // biteTiltMaxDb constant is ever retuned.
-    constexpr double legacyToneCutoffHz = 1000.0;
-    constexpr double testFrequencyForComparisonHz = 4000.0; // 2 octaves above the legacy cutoff, matching v0.1's own tone-stack test convention
-    constexpr float legacyToneFilterQ1 = 0.5411961f;
-    constexpr float legacyToneFilterQ2 = 1.3065630f;
+    // The taper this pins: before stateSchema 4 the cut side gave 1 dB of shelf
+    // per percent and the boost side 0.12 dB, so -25 % cut 12.5 dB at 3 kHz and
+    // +25 % boosted 1.5 dB, and -100 % put the -3 dB point at 171 Hz. Both
+    // halves are now 0.15 dB per percent.
+    const auto changeAt = [] (float tiltPercent, double frequencyHz)
+    {
+        return measureBiteTiltAttenuationDb (tiltPercent, frequencyHz)
+                - measureBiteTiltAttenuationDb (0.0f, frequencyHz);
+    };
 
-    const auto stage1 = juce::dsp::IIR::Coefficients<float>::makeLowPass (testSampleRate, legacyToneCutoffHz, legacyToneFilterQ1);
-    const auto stage2 = juce::dsp::IIR::Coefficients<float>::makeLowPass (testSampleRate, legacyToneCutoffHz, legacyToneFilterQ2);
+    for (const float percent : { 25.0f, 50.0f, 100.0f })
+        for (const double frequencyHz : { 1000.0, 3000.0, 8000.0, 12000.0 })
+        {
+            INFO ("+/-" << percent << "% at " << frequencyHz << " Hz");
+            CHECK (changeAt (-percent, frequencyHz) == Catch::Approx (-changeAt (percent, frequencyHz)).margin (0.5));
+        }
 
-    const auto legacyMagnitude = stage1->getMagnitudeForFrequency (testFrequencyForComparisonHz, testSampleRate)
-                                  * stage2->getMagnitudeForFrequency (testFrequencyForComparisonHz, testSampleRate);
-    const auto legacyAttenuationDb = 20.0 * std::log10 (legacyMagnitude);
+    // The cut is a shelf, not a low-pass: even fully negative it stays out of
+    // the range the guitar lives in.
+    CHECK (changeAt (-100.0f, 1500.0) > -3.0);
+    CHECK (changeAt (-100.0f, 12000.0) < -13.0);
 
-    const auto newAttenuationDb = measureBiteTiltAttenuationDb (-100.0f, testFrequencyForComparisonHz);
-
-    CHECK (newAttenuationDb <= legacyAttenuationDb);
+    // And it is a usable control: the first quarter of the half-turn is a
+    // quarter of the range, not nearly all of it.
+    CHECK (changeAt (-25.0f, 12000.0) > changeAt (-100.0f, 12000.0) * 0.4);
 }
 
 TEST_CASE ("Engine clipper voicing: switching voicing changes the output for a hot input", "[dsp][engine][voicing]")
