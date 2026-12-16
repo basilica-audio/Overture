@@ -75,6 +75,10 @@ public:
     static constexpr const char* stateSchemaAttribute = "stateSchema";
     static constexpr int currentStateSchemaVersion = 4;
 
+    // Present (and 1) in a session that was saved before the per-voicing level
+    // trim existed; it keeps that session's level. Written back on save.
+    static constexpr const char* legacyVoicingLevelsAttribute = "legacyVoicingLevels";
+
     juce::AudioProcessorValueTreeState apvts;
 
     // M2 preset system (.scaffold/specs/preset-system-m2.md,
@@ -112,6 +116,7 @@ private:
     std::atomic<float>* gateReleaseChoice = nullptr;
     std::atomic<float>* kneeResponseChoice = nullptr;
     std::atomic<float>* clipQualityChoice = nullptr;
+    std::atomic<bool> legacyVoicingLevels { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OvertureAudioProcessor)
 };

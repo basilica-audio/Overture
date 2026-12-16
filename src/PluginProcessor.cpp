@@ -230,6 +230,7 @@ void OvertureAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     engine.setLevelDb (levelDb->load (std::memory_order_relaxed));
     engine.setMixProportion (mixPercent->load (std::memory_order_relaxed) * 0.01f);
     engine.setClipperVoicing (static_cast<ClipperVoicing> (choiceIndex (voicingChoice->load (std::memory_order_relaxed), 3)));
+    engine.setVoicingLevelMatch (! legacyVoicingLevels.load (std::memory_order_relaxed));
 
     pushV3Parameters (engine,
                       gateFlag->load (std::memory_order_relaxed),
@@ -302,6 +303,7 @@ void OvertureAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     engine.setBiteTiltPercent (biteTiltPercent->load (std::memory_order_relaxed));
     engine.setLevelDb (levelDb->load (std::memory_order_relaxed));
     engine.setClipperVoicing (static_cast<ClipperVoicing> (choiceIndex (voicingChoice->load (std::memory_order_relaxed), 3)));
+    engine.setVoicingLevelMatch (! legacyVoicingLevels.load (std::memory_order_relaxed));
 
     pushV3Parameters (engine,
                       gateFlag->load (std::memory_order_relaxed),
@@ -352,6 +354,10 @@ void OvertureAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     // a future migration can branch on an explicit version instead of
     // sniffing for individual PARAM nodes.
     xml->setAttribute (stateSchemaAttribute, juce::String (currentStateSchemaVersion));
+
+    // A session loaded from before the per-voicing level trim keeps its level.
+    if (legacyVoicingLevels.load (std::memory_order_relaxed))
+        xml->setAttribute (legacyVoicingLevelsAttribute, 1);
 
     copyXmlToBinary (*xml, destData);
 }
@@ -420,6 +426,8 @@ void OvertureAudioProcessor::setStateInformation (const void* data, int sizeInBy
     // Sessions older than schema 4 carry Bite Tilt on the old taper.
     const auto savedSchema = xmlState->getIntAttribute (stateSchemaAttribute, 0);
     const auto isLegacySchema = savedSchema < 4;
+    legacyVoicingLevels.store (isLegacySchema || xmlState->getIntAttribute (legacyVoicingLevelsAttribute, 0) != 0,
+                               std::memory_order_relaxed);
     auto legacyBiteTilt = 0.0f;
 
     if (isLegacySchema)

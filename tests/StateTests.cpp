@@ -435,6 +435,15 @@ TEST_CASE ("T-S2: a processor restored from v0.2.0-shaped state is BIT-IDENTICAL
                 param->setValueNotifyingHost (param->convertTo0to1 (realValue));
             };
 
+            // A v0.2.0 build had no per-voicing level trim: loading an empty,
+            // schema-less state is what marks the reference as such a session.
+            {
+                juce::XmlElement empty (reference.apvts.state.getType().toString());
+                juce::MemoryBlock emptyBlock;
+                juce::AudioProcessor::copyXmlToBinary (empty, emptyBlock);
+                reference.setStateInformation (emptyBlock.getData(), static_cast<int> (emptyBlock.getSize()));
+            }
+
             setParam (reference, ParamIDs::tight, 145.0f);
             setParam (reference, ParamIDs::drive, 21.0f);
             setParam (reference, ParamIDs::biteAmount, 55.0f);
@@ -678,4 +687,66 @@ TEST_CASE ("State migration: Bite Tilt keeps its shelf gain when a pre-schema-4 
     // A session saved by this build carries the new schema and is left alone.
     CHECK (loadedTilt (-6.0f, true) == Catch::Approx (-6.0f).margin (0.1f));
     CHECK (loadedTilt (40.0f, true) == Catch::Approx (40.0f).margin (0.1f));
+}
+
+TEST_CASE ("State migration: a pre-schema-4 session keeps its voicing levels, a new one gets the level match",
+           "[state][migration][voicing]")
+{
+    const auto renderRms = [] (bool stamped, bool legacyAttribute)
+    {
+        OvertureAudioProcessor processor;
+
+        juce::XmlElement xml (processor.apvts.state.getType().toString());
+        const auto add = [&xml] (const char* id, double value)
+        {
+            auto* node = xml.createNewChildElement ("PARAM");
+            node->setAttribute ("id", id);
+            node->setAttribute ("value", value);
+        };
+        add (ParamIDs::voicing, 3.0); // Feedback: the one with the largest trim
+        add (ParamIDs::level, 0.0);
+        add (ParamIDs::clipQuality, 1.0);
+
+        if (stamped)
+            xml.setAttribute (OvertureAudioProcessor::stateSchemaAttribute, "4");
+
+        if (legacyAttribute)
+            xml.setAttribute (OvertureAudioProcessor::legacyVoicingLevelsAttribute, 1);
+
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (xml, block);
+        processor.setStateInformation (block.getData(), static_cast<int> (block.getSize()));
+        processor.prepareToPlay (48000.0, 512);
+
+        juce::AudioBuffer<float> buffer (2, 512);
+        double sum = 0.0;
+        juce::MidiBuffer midi;
+
+        for (int block2 = 0; block2 < 16; ++block2)
+        {
+            TestHelpers::fillWithSine (buffer, 48000.0, 220.0, 0.25f, static_cast<juce::int64> (block2) * 512);
+            processor.processBlock (buffer, midi);
+
+            if (block2 >= 8)
+                sum += TestHelpers::rms (buffer);
+        }
+
+        // Round trip: a legacy session stays legacy when it is saved again.
+        juce::MemoryBlock saved;
+        processor.getStateInformation (saved);
+        const std::unique_ptr<juce::XmlElement> savedXml (juce::AudioProcessor::getXmlFromBinary (saved.getData(), static_cast<int> (saved.getSize())));
+        const auto savedAsLegacy = savedXml->getIntAttribute (OvertureAudioProcessor::legacyVoicingLevelsAttribute, 0) == 1;
+        CHECK (savedAsLegacy == (! stamped || legacyAttribute));
+
+        return sum / 8.0;
+    };
+
+    const auto legacy = renderRms (false, false);
+    const auto stampedLegacy = renderRms (true, true);
+    const auto modern = renderRms (true, false);
+
+    CHECK (legacy == Catch::Approx (stampedLegacy).epsilon (1.0e-4));
+
+    // Feedback's trim is -3.8 dB: the modern session is that much quieter.
+    CHECK (20.0 * std::log10 (modern / legacy) == Catch::Approx (-3.8).margin (0.15));
 }

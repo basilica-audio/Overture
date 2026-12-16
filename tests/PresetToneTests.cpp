@@ -5,6 +5,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <vector>
@@ -349,4 +350,51 @@ TEST_CASE ("Tone candidates: factory preset settings", "[.tone-candidates]")
                   << " | chug RMS " << juce::String (chugDelta, 1) << " | programme RMS " << juce::String (progDelta, 1)
                   << std::endl;
     }
+}
+
+// Hidden exploration case: programme and chug RMS change of each voicing at the
+// parameter defaults, Level 0. How the per-voicing trims were chosen.
+TEST_CASE ("Voicing levels at the defaults", "[.voicing-levels]")
+{
+    const auto chug = makeChug();
+    const auto programme = TestHelpers::makeReferenceProgramme (sampleRate);
+
+    for (const int voicing : { 0, 1, 2, 3 })
+    {
+        const std::vector<std::pair<juce::String, float>> values { { ParamIDs::voicing, static_cast<float> (voicing) }, { ParamIDs::level, 0.0f } };
+        const auto p = renderWith (values, programme);
+        const auto c = renderWith (values, chug);
+        std::cout << "voicing " << voicing << " | programme RMS "
+                  << juce::String (juce::Decibels::gainToDecibels (TestHelpers::rms (p) / TestHelpers::rms (programme)), 2)
+                  << " | chug RMS " << juce::String (juce::Decibels::gainToDecibels (TestHelpers::rms (c) / TestHelpers::rms (chug)), 2)
+                  << std::endl;
+    }
+}
+
+TEST_CASE ("The four voicings sit within 1 dB of each other on the reference programme at the defaults",
+           "[tone][voicing]")
+{
+    const auto programme = TestHelpers::makeReferenceProgramme (sampleRate);
+    const auto chug = makeChug();
+
+    std::vector<double> programmeRms, chugRms;
+
+    for (const int voicing : { 0, 1, 2, 3 })
+    {
+        const std::vector<std::pair<juce::String, float>> values { { ParamIDs::voicing, static_cast<float> (voicing) } };
+        programmeRms.push_back (juce::Decibels::gainToDecibels (TestHelpers::rms (renderWith (values, programme)) / TestHelpers::rms (programme)));
+        chugRms.push_back (juce::Decibels::gainToDecibels (TestHelpers::rms (renderWith (values, chug)) / TestHelpers::rms (chug)));
+    }
+
+    const auto spread = [] (const std::vector<double>& v)
+    {
+        return *std::max_element (v.begin(), v.end()) - *std::min_element (v.begin(), v.end());
+    };
+
+    INFO ("programme RMS per voicing: " << programmeRms[0] << ", " << programmeRms[1] << ", " << programmeRms[2] << ", " << programmeRms[3]);
+    INFO ("chug RMS per voicing: " << chugRms[0] << ", " << chugRms[1] << ", " << chugRms[2] << ", " << chugRms[3]);
+
+    // Before: Feedback was 3.0 dB above Asymmetric on the programme and 5.9 dB on the chug.
+    CHECK (spread (programmeRms) <= 2.0); // +/-1 dB around the middle
+    CHECK (spread (chugRms) <= 3.5);
 }

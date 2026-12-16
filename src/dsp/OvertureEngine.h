@@ -2,6 +2,8 @@
 
 #include <juce_dsp/juce_dsp.h>
 
+#include <vector>
+
 #include "AdaaWaveshaper.h"
 #include "AsymSoftClipper.h"
 #include "ClipperVoicing.h"
@@ -165,6 +167,9 @@ public:
     // between tapers without repeating the number.
     static constexpr float getBiteTiltMaxDb() noexcept { return biteTiltMaxDb; }
 
+    // Turns the per-voicing level trim off for sessions saved before it existed.
+    void setVoicingLevelMatch (bool shouldMatch) noexcept { voicingLevelMatch = shouldMatch; }
+
     void setClipQualityMode (ClipQualityMode newMode) noexcept;
 
     // Oversampling latency in samples, valid after prepare() has run. The
@@ -276,7 +281,29 @@ private:
     // Only consumed by prepare() - see setOversamplingFactorPow2().
     int oversamplingFactorPow2 = 2;
 
+    // The voicing the host asked for, and the one actually processing. They
+    // differ only while a switch is in flight: the clipper output fades to
+    // silence over voicingFadeMs/2, the voicing changes at silence, and it fades
+    // back in, so a switch is a short dip instead of a click or an overshoot
+    // (the Feedback solver's state belongs to a different waveform).
     ClipperVoicing currentVoicing = ClipperVoicing::asymmetric;
+    ClipperVoicing activeVoicing = ClipperVoicing::asymmetric;
+
+    enum class VoicingFade { idle, fadingOut, fadingIn };
+    VoicingFade voicingFade = VoicingFade::idle;
+    float voicingFadeGain = 1.0f;
+    int voicingFadeHalfSamples = 1;     // base-rate samples for one half of the dip
+    bool voicingFadeArmed = false;      // false until audio has run: the first voicing applies at once
+    std::vector<float> voicingGainRamp; // per oversampled sample, preallocated in prepare()
+
+    // Per-voicing output trim (dB) so that switching voicing at the default
+    // settings changes the character and not the level. Measured on the
+    // reference programme at Drive 12 dB, Level 0 dB (tests/PresetToneTests.cpp
+    // asserts the four stay within 1 dB). A session saved before this existed
+    // turns it off to keep its level.
+    static constexpr float voicingTrimDb[4] = { 0.0f, -0.8f, -1.5f, -3.8f };
+    bool voicingLevelMatch = true;
+    static constexpr float voicingFadeHalfSeconds = 0.005f; // 5 ms out + 5 ms in = the 10 ms dip
 
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> tightHighPass;
     juce::dsp::Gain<float> driveGain;

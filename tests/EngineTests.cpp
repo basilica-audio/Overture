@@ -201,6 +201,7 @@ namespace
         // Bite Tilt's own contribution needs a clipper stage that is
         // genuinely unity-gain at this tiny test amplitude.
         engine.setClipperVoicing (ClipperVoicing::softSymmetric);
+        engine.setVoicingLevelMatch (false); // isolate the tilt from the voicing's level trim
         engine.setLevelDb (0.0f);
         engine.setMixProportion (1.0f);
         engine.setBiteTiltPercent (biteTiltPercent);
@@ -720,6 +721,7 @@ namespace v030
     inline GoldenLevels runGoldenFixture (int voicingIndex, int oversamplingPow2)
     {
         OvertureEngine engine;
+        engine.setVoicingLevelMatch (false); // the goldens pin the voicings' own level
         engine.setOversamplingFactorPow2 (oversamplingPow2);
 
         juce::dsp::ProcessSpec spec { 48000.0, 512, 2 };
@@ -1218,4 +1220,76 @@ TEST_CASE ("Engine setters ignore non-finite values", "[engine][nonfinite]")
     for (int channel = 0; channel < 2; ++channel)
         for (int sample = 0; sample < 512; ++sample)
             REQUIRE (juce::exactlyEqual (a.getSample (channel, sample), b.getSample (channel, sample)));
+}
+
+TEST_CASE ("Voicing switch: a 10 ms dip through silence, no click and no overshoot",
+           "[dsp][engine][voicing][crossfade]")
+{
+    constexpr int blocks = 40;
+    constexpr int switchBlock = 20;
+
+    const auto render = [&] (ClipperVoicing first, ClipperVoicing second)
+    {
+        OvertureEngine engine;
+        engine.setDriveDb (12.0f);
+        engine.setLevelDb (0.0f);
+        engine.setMixProportion (1.0f);
+        engine.setClipperVoicing (first);
+        engine.prepare (makeTestSpec (1));
+
+        std::vector<float> out;
+        juce::AudioBuffer<float> buffer (1, testBlockSize);
+
+        for (int block = 0; block < blocks; ++block)
+        {
+            if (block == switchBlock)
+                engine.setClipperVoicing (second);
+
+            TestHelpers::fillWithSine (buffer, testSampleRate, 220.0, 0.25f, static_cast<juce::int64> (block) * testBlockSize);
+            juce::dsp::AudioBlock<float> audioBlock (buffer);
+            engine.process (audioBlock);
+            out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + testBlockSize);
+        }
+
+        return out;
+    };
+
+    const auto switched = render (ClipperVoicing::asymmetric, ClipperVoicing::feedback);
+    const auto steadyBefore = render (ClipperVoicing::asymmetric, ClipperVoicing::asymmetric);
+    const auto steadyAfter = render (ClipperVoicing::feedback, ClipperVoicing::feedback);
+
+    const auto peakOf = [] (const std::vector<float>& v, size_t from, size_t to)
+    {
+        float peak = 0.0f;
+        for (auto i = from; i < to; ++i) peak = std::max (peak, std::abs (v[i]));
+        return peak;
+    };
+    const auto maxStep = [] (const std::vector<float>& v, size_t from, size_t to)
+    {
+        float step = 0.0f;
+        for (auto i = from + 1; i < to; ++i) step = std::max (step, std::abs (v[i] - v[i - 1]));
+        return step;
+    };
+
+    const auto from = static_cast<size_t> (switchBlock * testBlockSize);
+    const auto to = from + static_cast<size_t> (testSampleRate * 0.040);
+    const auto all = switched.size();
+
+    // The dip: the signal does go close to silent in the middle of the switch.
+    const auto fullScale = std::max (peakOf (steadyBefore, from, to), peakOf (steadyAfter, from, to));
+    float smallestEnvelope = fullScale;
+
+    for (auto i = from; i + 96 < to; i += 96)
+        smallestEnvelope = std::min (smallestEnvelope, peakOf (switched, i, i + 96));
+
+    CHECK (smallestEnvelope < 0.1f * fullScale);
+
+    // No overshoot and no click: nothing louder than either steady state, and
+    // no sample step larger than the steeper of the two steady states.
+    CHECK (peakOf (switched, from, to) <= 1.05f * fullScale);
+    CHECK (maxStep (switched, from, to) <= 1.2f * std::max (maxStep (steadyBefore, from, to), maxStep (steadyAfter, from, to)));
+
+    // And it lands on the new voicing.
+    const auto tailFrom = all - static_cast<size_t> (testBlockSize) * 4;
+    CHECK (peakOf (switched, tailFrom, all) == Catch::Approx (peakOf (steadyAfter, tailFrom, all)).epsilon (0.05));
 }

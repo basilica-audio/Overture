@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shelf gain on the new taper, clamped at -100 % / +100 %: -6 % becomes -40 %, -3 % becomes
   -20 %, +25 % becomes +20 %; anything beyond -15 % becomes -100 %. The state schema is now 4.
   Factory presets were rescaled the same way.
+- **The four voicings sit within about 2 dB of each other at the defaults, and switching voicing is a 10 ms dip instead of a click.**
+  SOUND-CHANGING for Soft Symmetric (-0.8 dB), Hard Clip (-1.5 dB) and Feedback (-3.8 dB), which
+  were up to 3.0 dB (programme) and 5.9 dB (palm-muted chug) louder than Asymmetric at the same
+  settings. A session saved before this build keeps its old levels (the saved state carries a
+  `legacyVoicingLevels` flag that survives re-saving); new sessions and presets get the trim.
+  Switching voicing while audio plays now fades out over 5 ms, changes the voicing and the
+  Feedback solver state at silence, and fades back in over 5 ms. Re-voiced the factory presets'
+  Levels to match.
 - Tests: the bit-identity hashes of the Classic path and the byte-frozen factory presets are
   replaced by tone gates (`tests/PresetToneTests.cpp`: gain at 1 kHz, chug RMS, programme RMS
   and peak for the defaults and every preset) and tolerance-based level goldens.
