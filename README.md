@@ -24,7 +24,7 @@ Overture is a TS-808-style tight overdrive/boost (AU, VST3, Standalone) for use 
 - **Voicing** - Asymmetric (biased tanh, the original "808 boost" character), Soft Symmetric (unbiased tanh), Hard Clip (straight clamp), or Feedback (a circuit-solved op-amp/diode clipper with its own built-in pre-emphasis and gain stage - Drive, Bite and Knee Soften have no effect in this voicing), run inside oversampling to keep aliasing out of the clipped signal
 - **Clip Quality** - Enhanced (default), which adds antiderivative anti-aliasing to the Asymmetric/Soft Symmetric/Hard Clip voicings, or Classic, the earlier clipper without it (a DC blocker on the output runs in both); has no effect on the Feedback voicing, which is a circuit solver rather than a transfer curve
 - **Bite Tilt** - post-clip bidirectional shelf around a ~3 kHz corner (-100% to +100%, default 0%/flat), replacing v0.1's cut-only Tone - darkens *or* brightens
-- **Level** - output trim, -24 dB to +24 dB (default +2.6 dB)
+- **Level** - output trim, -24 dB to +24 dB (default +5.3 dB)
 - **Mix** - dry/wet, with the dry path delay-compensated against the oversampling latency so Mix at 0% is a sample-accurate passthrough
 - **Bypass** - host-visible soft bypass; keeps the oversampler running and latency reporting stable, crossfades instead of clicking
 - **Oversampling** - 2x / 4x / 8x, selectable; takes effect on the next host re-initialisation (real-time-safe by design - see [`docs/manual.md`](docs/manual.md))

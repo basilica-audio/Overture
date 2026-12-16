@@ -170,6 +170,10 @@ public:
     // Turns the per-voicing level trim off for sessions saved before it existed.
     void setVoicingLevelMatch (bool shouldMatch) noexcept { voicingLevelMatch = shouldMatch; }
 
+    // Tone Stage: false = Classic 808 post-clip low-pass, true = Open (bypassed).
+    // Faded over toneStageFadeSeconds so changing it never clicks.
+    void setToneStageOpen (bool shouldBeOpen) noexcept { toneStageOpenTarget = shouldBeOpen; }
+
     void setClipQualityMode (ClipQualityMode newMode) noexcept;
 
     // Oversampling latency in samples, valid after prepare() has run. The
@@ -412,6 +416,16 @@ private:
     // Post-downsample, pre-Bite-Tilt. Active when clipQuality is Enhanced
     // OR the Feedback voicing is selected.
     basilica::dsp::DcBlocker dcBlocker;
+
+    // Tone Stage: one-pole low-pass, always running so its state is current when
+    // the blend moves; blend 0 = Classic 808 (low-passed), 1 = Open.
+    static constexpr float toneStageCutoffHz = 1170.0f;
+    static constexpr float toneStageFadeSeconds = 0.010f;
+    bool toneStageOpenTarget = true; // a bare engine is transparent; the processor pushes the parameter
+    float toneStageBlend = 1.0f;
+    float toneStageBlendStep = 0.0f;
+    float toneStageCoefficient = 0.0f;
+    std::vector<float> toneStageState;
 
     // "Signal" knee response: an instant-attack / 30 ms-release peak
     // follower on the OVERSAMPLED clipper input (one per channel).

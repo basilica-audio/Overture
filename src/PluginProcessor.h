@@ -116,6 +116,7 @@ private:
     std::atomic<float>* gateReleaseChoice = nullptr;
     std::atomic<float>* kneeResponseChoice = nullptr;
     std::atomic<float>* clipQualityChoice = nullptr;
+    std::atomic<float>* toneStageChoice = nullptr;
     std::atomic<bool> legacyVoicingLevels { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OvertureAudioProcessor)

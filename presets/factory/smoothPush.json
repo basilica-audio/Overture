@@ -11,8 +11,9 @@
     "biteAmount": 55.0,
     "kneeSoften": 55.0,
     "biteTilt": 0.0,
-    "level": 3.4,
+    "level": 6.2,
     "mix": 100.0,
-    "clipQuality": 1
+    "clipQuality": 1,
+    "toneStage": 0
   }
 }

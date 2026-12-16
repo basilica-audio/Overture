@@ -1293,3 +1293,96 @@ TEST_CASE ("Voicing switch: a 10 ms dip through silence, no click and no oversho
     const auto tailFrom = all - static_cast<size_t> (testBlockSize) * 4;
     CHECK (peakOf (switched, tailFrom, all) == Catch::Approx (peakOf (steadyAfter, tailFrom, all)).epsilon (0.05));
 }
+
+TEST_CASE ("Tone Stage: Classic 808 follows a one-pole low-pass at minimum Drive, Open is transparent",
+           "[dsp][engine][tonestage]")
+{
+    // Soft Symmetric at 0 dB Drive and a tiny signal is unity gain (see
+    // measureBiteTiltAttenuationDb), so what is left is the Tone Stage itself.
+    const auto measure = [] (bool open, double frequencyHz)
+    {
+        OvertureEngine engine;
+        engine.setDriveDb (0.0f);
+        engine.setTightFrequencyHz (20.0f);
+        engine.setBiteAmountPercent (0.0f);
+        engine.setKneeSoftenPercent (0.0f);
+        engine.setClipperVoicing (ClipperVoicing::softSymmetric);
+        engine.setVoicingLevelMatch (false);
+        engine.setLevelDb (0.0f);
+        engine.setMixProportion (1.0f);
+        engine.setToneStageOpen (open);
+        engine.prepare (makeTestSpec (2));
+
+        constexpr float amplitude = 0.01f;
+        juce::AudioBuffer<float> warmup (2, testBlockSize * 4);
+        TestHelpers::fillWithSine (warmup, testSampleRate, frequencyHz, amplitude, 0);
+        { juce::dsp::AudioBlock<float> b (warmup); engine.process (b); }
+
+        juce::AudioBuffer<float> measured (2, testBlockSize);
+        TestHelpers::fillWithSine (measured, testSampleRate, frequencyHz, amplitude, testBlockSize * 4);
+        { juce::dsp::AudioBlock<float> b (measured); engine.process (b); }
+
+        return 20.0 * std::log10 (TestHelpers::rms (measured) / (static_cast<double> (amplitude) / std::sqrt (2.0)));
+    };
+
+    const auto onePoleDb = [] (double frequencyHz)
+    {
+        const auto ratio = frequencyHz / 1170.0;
+        return -10.0 * std::log10 (1.0 + ratio * ratio);
+    };
+
+    for (const double frequencyHz : { 200.0, 700.0, 1000.0, 3000.0, 6000.0 })
+    {
+        INFO (frequencyHz << " Hz");
+        // The clipper and the bite/DC stages add a few tenths of a dB of their
+        // own; compare against Open at the same frequency.
+        const auto classicRelativeDb = measure (false, frequencyHz) - measure (true, frequencyHz);
+        CHECK (classicRelativeDb == Catch::Approx (onePoleDb (frequencyHz)).margin (0.5));
+        CHECK (measure (true, frequencyHz) == Catch::Approx (0.0).margin (0.5));
+    }
+
+    // The two documented points of the Classic 808 curve, relative to 1 kHz.
+    const auto relativeToOneKiloHertz = [&] (double frequencyHz)
+    {
+        return (measure (false, frequencyHz) - measure (true, frequencyHz))
+                - (measure (false, 1000.0) - measure (true, 1000.0));
+    };
+    CHECK (relativeToOneKiloHertz (3000.0) == Catch::Approx (-6.4).margin (0.6));
+    CHECK (relativeToOneKiloHertz (6000.0) == Catch::Approx (-11.9).margin (0.8));
+}
+
+TEST_CASE ("Tone Stage: switching between Classic 808 and Open does not click",
+           "[dsp][engine][tonestage]")
+{
+    OvertureEngine engine;
+    engine.setDriveDb (12.0f);
+    engine.setLevelDb (0.0f);
+    engine.setMixProportion (1.0f);
+    engine.setToneStageOpen (false);
+    engine.prepare (makeTestSpec (1));
+
+    juce::AudioBuffer<float> buffer (1, testBlockSize);
+    float largestStep = 0.0f, previous = 0.0f, largestSample = 0.0f;
+
+    for (int block = 0; block < 60; ++block)
+    {
+        if (block % 10 == 5)
+            engine.setToneStageOpen ((block / 10) % 2 == 0);
+
+        TestHelpers::fillWithSine (buffer, testSampleRate, 330.0, 0.3f, static_cast<juce::int64> (block) * testBlockSize);
+        juce::dsp::AudioBlock<float> b (buffer);
+        engine.process (b);
+
+        for (int i = 0; i < testBlockSize; ++i)
+        {
+            const auto x = buffer.getSample (0, i);
+            if (block > 3) largestStep = std::max (largestStep, std::abs (x - previous));
+            largestSample = std::max (largestSample, std::abs (x));
+            previous = x;
+        }
+    }
+
+    // A 330 Hz clipped tone steps by at most about 2 * pi * 330 / 48000 of its
+    // peak per sample, plus the clipper's edges; a click would be several times that.
+    CHECK (largestStep < 0.35f * largestSample);
+}

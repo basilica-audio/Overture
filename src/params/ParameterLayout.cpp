@@ -124,7 +124,7 @@ namespace tbst
             juce::ParameterID { ParamIDs::level, 1 },
             "Level",
             juce::NormalisableRange<float> (-24.0f, 24.0f, 0.01f),
-            2.6f, // fills the headroom: a -12 dBFS DI peaks at -0.3 dBFS with the other defaults
+            5.3f, // fills the headroom: a -12 dBFS DI peaks at -0.3 dBFS with the other defaults
             juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
         //======================================================================
@@ -256,6 +256,19 @@ namespace tbst
             "Clip Quality",
             juce::StringArray { "Classic", "Enhanced" },
             1));
+
+        // Tone Stage: the TS-808's post-clip low-pass. "Classic 808" rolls the
+        // top off with a one-pole at about 1.17 kHz (-6.4 dB at 3 kHz and -12 dB
+        // at 6 kHz relative to 1 kHz), which is what takes the fizz off the
+        // clipper; "Open" leaves the clipper's own top end alone (the sound
+        // before this parameter existed). First shipped in v0.6.0, so its AU
+        // version hint is 600 (basilica-audio/.github#14); sessions saved
+        // earlier load as Open.
+        layout.add (std::make_unique<juce::AudioParameterChoice> (
+            juce::ParameterID { ParamIDs::toneStage, 600 },
+            "Tone Stage",
+            juce::StringArray { "Classic 808", "Open" },
+            0));
 
         return layout;
     }

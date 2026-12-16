@@ -12,8 +12,9 @@
     "kneeSoften": 40.0,
     "asymmetryAmount": 40.0,
     "biteTilt": 0.0,
-    "level": 6.0,
+    "level": 7.9,
     "mix": 100.0,
-    "clipQuality": 1
+    "clipQuality": 1,
+    "toneStage": 0
   }
 }

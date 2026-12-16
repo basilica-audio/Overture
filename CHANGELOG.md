@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and in every factory preset (not for a saved session, see below). At the old defaults
   (Drive 3 dB, Level 0 dB) the plug-in attenuated the guitar: +1.0 dB at 1 kHz for a quiet
   signal and 10.3 dB LESS RMS than went in on a palm-muted drop-C chug. Now Drive is 12 dB and
-  Level +2.6 dB, which gives +12.6 dB at 1 kHz, +0.9 dB chug RMS and +7.4 dB RMS on the
+  Level +5.3 dB (after the Tone Stage below), which gives +13.0 dB at 1 kHz, +3.5 dB chug RMS and +8.2 dB RMS on the
   reference programme, with its peak at -0.3 dBFS for a -12 dBFS input. All eleven factory
   presets were re-voiced the same way (per-preset before/after table in `docs/presets.md`);
   *Classic Boost* is no longer a copy of *Default*.
@@ -48,6 +48,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Switching voicing while audio plays now fades out over 5 ms, changes the voicing and the
   Feedback solver state at silence, and fades back in over 5 ms. Re-voiced the factory presets'
   Levels to match.
+- **New parameter Tone Stage (Classic 808 / Open), default Classic 808.** SOUND-CHANGING for new
+  instances, new presets and user presets saved without it. Classic 808 is the TS-808's post-clip
+  low-pass: one pole at about 1.17 kHz after the clipper, -6.4 dB at 3 kHz and -12 dB at 6 kHz
+  relative to 1 kHz (asserted within 0.6 / 0.8 dB at minimum Drive in `tests/EngineTests.cpp`).
+  Open is the old sound. A session saved before this change loads as Open; the four factory
+  presets that depend on a bright top end (Own Distortion, Fuzz-Adjacent Lead, Parallel Grit,
+  De-Fizz Cleanup) and Circuit Drive ship as Open, the rest as Classic 808. Because the
+  default now rolls off the top, Level defaults to +5.3 dB (+2.7 dB) and the Classic 808 presets were
+  raised by the same amount to keep -0.3 dBFS peak. Switching fades over 10 ms. New AU parameter,
+  version hint 600; a table-driven test pins the hint of every parameter. The Tone Stage runs
+  after the downsampler, so it cannot change the aliasing of the clipper. No control in
+  Overture's own window yet (host generic view only).
 - Tests: the bit-identity hashes of the Classic path and the byte-frozen factory presets are
   replaced by tone gates (`tests/PresetToneTests.cpp`: gain at 1 kHz, chug RMS, programme RMS
   and peak for the defaults and every preset) and tolerance-based level goldens.

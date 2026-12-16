@@ -13,6 +13,7 @@
     "biteTilt": 20.0,
     "level": -4.3,
     "mix": 100.0,
-    "clipQuality": 1
+    "clipQuality": 1,
+    "toneStage": 1
   }
 }

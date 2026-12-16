@@ -1,5 +1,6 @@
 #include "OvertureEngine.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "KneeSoftening.h"
@@ -89,6 +90,11 @@ void OvertureEngine::prepare (const juce::dsp::ProcessSpec& spec)
 
     adaaWaveshaper.prepare (static_cast<int> (spec.numChannels));
     dcBlocker.prepare (sampleRate, static_cast<int> (spec.numChannels));
+
+    toneStageCoefficient = std::exp (-juce::MathConstants<float>::twoPi * toneStageCutoffHz / static_cast<float> (sampleRate));
+    toneStageBlendStep = 1.0f / juce::jmax (1.0f, static_cast<float> (sampleRate) * toneStageFadeSeconds);
+    toneStageState.assign (spec.numChannels, 0.0f);
+    toneStageBlend = toneStageOpenTarget ? 1.0f : 0.0f;
     kneeEnvelope.prepare (static_cast<int> (spec.numChannels), kneeEnvelopeReleaseSeconds, oversampledSampleRate);
 
     // Force the first sub-block after every prepare() to recompute every
@@ -174,6 +180,8 @@ void OvertureEngine::reset()
     feedbackStage.reset();
     adaaWaveshaper.reset();
     dcBlocker.reset();
+    std::fill (toneStageState.begin(), toneStageState.end(), 0.0f);
+    toneStageBlend = toneStageOpenTarget ? 1.0f : 0.0f;
     kneeEnvelope.reset (0.0);
 }
 
@@ -713,6 +721,48 @@ void OvertureEngine::processSubBlock (juce::dsp::AudioBlock<float>& block)
 
             for (size_t sample = 0; sample < numSamples; ++sample)
                 channelData[sample] = dcBlocker.processSample (static_cast<int> (channel), channelData[sample]);
+        }
+    }
+
+    // Tone Stage (see setToneStageOpen): a one-pole low-pass blended with the
+    // dry signal. Fully Open and settled is an exact pass-through.
+    {
+        const auto target = toneStageOpenTarget ? 1.0f : 0.0f;
+        const auto a = toneStageCoefficient;
+
+        if (toneStageBlend != target || target == 0.0f)
+        {
+            const auto startBlend = toneStageBlend;
+
+            for (size_t channel = 0; channel < numChannels; ++channel)
+            {
+                auto* channelData = block.getChannelPointer (channel);
+                auto& state = toneStageState[channel];
+                auto blend = startBlend;
+
+                for (size_t sample = 0; sample < numSamples; ++sample)
+                {
+                    const auto x = channelData[sample];
+                    state = (1.0f - a) * x + a * state;
+
+                    if (blend < target)
+                        blend = juce::jmin (target, blend + toneStageBlendStep);
+                    else if (blend > target)
+                        blend = juce::jmax (target, blend - toneStageBlendStep);
+
+                    channelData[sample] = state + blend * (x - state);
+                }
+
+                if (channel + 1 == numChannels)
+                    toneStageBlend = blend;
+            }
+        }
+        else
+        {
+            // Open and settled: keep the filter state following the signal so a
+            // switch back to Classic 808 starts from the current waveform.
+            for (size_t channel = 0; channel < numChannels; ++channel)
+                toneStageState[channel] = block.getChannelPointer (channel)[numSamples - 1];
         }
     }
 

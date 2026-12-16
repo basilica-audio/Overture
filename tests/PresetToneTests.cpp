@@ -227,9 +227,9 @@ TEST_CASE ("A freshly inserted Overture boosts: the defaults gain level and keep
     // A golden-render regression with tolerance: these are the recorded values,
     // so a voicing or gain-staging change that moves the default sound by more
     // than half a dB fails here instead of passing silently.
-    CHECK (row.gain1k == Catch::Approx (12.6).margin (0.5));
-    CHECK (row.chugDeltaDb == Catch::Approx (0.9).margin (0.5));
-    CHECK (row.programmeDeltaDb == Catch::Approx (7.4).margin (0.5));
+    CHECK (row.gain1k == Catch::Approx (13.0).margin (0.5));
+    CHECK (row.chugDeltaDb == Catch::Approx (3.5).margin (0.5));
+    CHECK (row.programmeDeltaDb == Catch::Approx (8.2).margin (0.5));
     CHECK (row.programmePeakDb == Catch::Approx (-0.3).margin (0.5));
 }
 

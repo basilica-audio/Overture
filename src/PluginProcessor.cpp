@@ -92,7 +92,8 @@ namespace
                            float thresholdDb,
                            float releaseChoice,
                            float kneeResponse,
-                           float clipQuality)
+                           float clipQuality,
+                           float toneStage)
     {
         engine.setGateEnabled (gateOn >= 0.5f);
         engine.setGateThresholdDb (thresholdDb);
@@ -100,6 +101,7 @@ namespace
             choiceIndex (releaseChoice, 2)));
         engine.setKneeResponseMode (static_cast<KneeResponseMode> (choiceIndex (kneeResponse, 1)));
         engine.setClipQualityMode (static_cast<ClipQualityMode> (choiceIndex (clipQuality, 1)));
+        engine.setToneStageOpen (choiceIndex (toneStage, 1) == 1);
     }
 }
 
@@ -127,6 +129,7 @@ OvertureAudioProcessor::OvertureAudioProcessor()
     gateReleaseChoice = apvts.getRawParameterValue (ParamIDs::gateRelease);
     kneeResponseChoice = apvts.getRawParameterValue (ParamIDs::kneeResponse);
     clipQualityChoice = apvts.getRawParameterValue (ParamIDs::clipQuality);
+    toneStageChoice = apvts.getRawParameterValue (ParamIDs::toneStage);
 
     jassert (tightHz != nullptr);
     jassert (driveDb != nullptr);
@@ -144,6 +147,7 @@ OvertureAudioProcessor::OvertureAudioProcessor()
     jassert (gateReleaseChoice != nullptr);
     jassert (kneeResponseChoice != nullptr);
     jassert (clipQualityChoice != nullptr);
+    jassert (toneStageChoice != nullptr);
 
     // M2 default resolution: user "Default" preset > factory "Default"
     // preset (there isn't one here - see docs/presets.md) > the
@@ -237,7 +241,8 @@ void OvertureAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
                       gateThresholdDb->load (std::memory_order_relaxed),
                       gateReleaseChoice->load (std::memory_order_relaxed),
                       kneeResponseChoice->load (std::memory_order_relaxed),
-                      clipQualityChoice->load (std::memory_order_relaxed));
+                      clipQualityChoice->load (std::memory_order_relaxed),
+                      toneStageChoice->load (std::memory_order_relaxed));
 
     // Oversampling factor: reconstructing the internal juce::dsp::Oversampling
     // instance allocates, so it is only ever (re)constructed here, inside
@@ -310,7 +315,8 @@ void OvertureAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
                       gateThresholdDb->load (std::memory_order_relaxed),
                       gateReleaseChoice->load (std::memory_order_relaxed),
                       kneeResponseChoice->load (std::memory_order_relaxed),
-                      clipQualityChoice->load (std::memory_order_relaxed));
+                      clipQualityChoice->load (std::memory_order_relaxed),
+                      toneStageChoice->load (std::memory_order_relaxed));
 
     // Soft bypass: force the wet chain's effective mix to 0% instead of
     // skipping engine.process() outright, so the oversampler keeps running
@@ -445,6 +451,12 @@ void OvertureAudioProcessor::setStateInformation (const void* data, int sizeInBy
     if (isLegacySchema)
         if (auto* biteTiltParam = apvts.getParameter (ParamIDs::biteTilt))
             biteTiltParam->setValueNotifyingHost (biteTiltParam->convertTo0to1 (migrateLegacyBiteTilt (legacyBiteTilt)));
+
+    // Tone Stage did not exist before schema 4: those sessions were made without
+    // the post-clip low-pass, so they load as Open.
+    if (isLegacySchema)
+        if (auto* toneStageParam = apvts.getParameter (ParamIDs::toneStage))
+            toneStageParam->setValueNotifyingHost (toneStageParam->convertTo0to1 (1.0f));
 
     if (! hasClipQuality)
         if (auto* clipQualityParam = apvts.getParameter (ParamIDs::clipQuality))

@@ -706,6 +706,7 @@ TEST_CASE ("State migration: a pre-schema-4 session keeps its voicing levels, a 
         add (ParamIDs::voicing, 3.0); // Feedback: the one with the largest trim
         add (ParamIDs::level, 0.0);
         add (ParamIDs::clipQuality, 1.0);
+        add (ParamIDs::toneStage, 1.0); // Open: keeps the comparison about the voicing trim only
 
         if (stamped)
             xml.setAttribute (OvertureAudioProcessor::stateSchemaAttribute, "4");
@@ -749,4 +750,33 @@ TEST_CASE ("State migration: a pre-schema-4 session keeps its voicing levels, a 
 
     // Feedback's trim is -3.8 dB: the modern session is that much quieter.
     CHECK (20.0 * std::log10 (modern / legacy) == Catch::Approx (-3.8).margin (0.15));
+}
+
+TEST_CASE ("State migration: sessions saved before Tone Stage load as Open, new sessions as Classic 808",
+           "[state][migration][tonestage]")
+{
+    const auto loadedToneStage = [] (bool stamped, bool withExplicitValue)
+    {
+        OvertureAudioProcessor processor;
+        juce::XmlElement xml (processor.apvts.state.getType().toString());
+
+        if (withExplicitValue)
+        {
+            auto* node = xml.createNewChildElement ("PARAM");
+            node->setAttribute ("id", ParamIDs::toneStage);
+            node->setAttribute ("value", 0.0);
+        }
+
+        if (stamped)
+            xml.setAttribute (OvertureAudioProcessor::stateSchemaAttribute, "4");
+
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (xml, block);
+        processor.setStateInformation (block.getData(), static_cast<int> (block.getSize()));
+        return static_cast<int> (processor.apvts.getRawParameterValue (ParamIDs::toneStage)->load());
+    };
+
+    CHECK (loadedToneStage (false, false) == 1); // old session: Open, the sound it was saved with
+    CHECK (loadedToneStage (true, false) == 0);  // this build's session without the value: the default
+    CHECK (loadedToneStage (true, true) == 0);   // explicit Classic 808 survives
 }
