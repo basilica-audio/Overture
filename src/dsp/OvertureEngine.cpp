@@ -453,7 +453,6 @@ void OvertureEngine::processSubBlock (juce::dsp::AudioBlock<float>& block)
 
     const auto isFeedbackVoicing = currentVoicing == ClipperVoicing::feedback;
     const auto useAdaa = clipQualityMode == ClipQualityMode::enhanced && ! isFeedbackVoicing;
-    const auto useDcBlocker = isFeedbackVoicing || clipQualityMode == ClipQualityMode::enhanced;
 
     // Non-allocating coefficient update (issue #12): ArrayCoefficients::
     // makeHighPass computes into a stack std::array, which
@@ -624,11 +623,13 @@ void OvertureEngine::processSubBlock (juce::dsp::AudioBlock<float>& block)
 
     oversampler->processSamplesDown (block);
 
-    // DC blocker (5 Hz, post-downsample, pre-Bite-Tilt). Active for the
-    // Feedback voicing (its asymmetric diode law produces programme-
-    // dependent DC) and for Enhanced clip quality; the Classic legacy path
-    // keeps its existing DC-bearing output bit-identical.
-    if (useDcBlocker)
+    // DC blocker (5 Hz, post-downsample, pre-Bite-Tilt), always on. The
+    // asymmetric voicing and the Feedback circuit both bias the waveform, so
+    // the clipper output carries programme-dependent DC (about -24 dBFS at the
+    // knee with Asymmetry 40 %, -7 dBFS at high Drive and Asymmetry 100 %) that
+    // would otherwise reach the next plug-in. Before this change the Classic
+    // clip path skipped the blocker to stay bit-identical to v0.2.0; the 5 Hz
+    // corner is far below the audio band, so the audible difference is nil.
     {
         for (size_t channel = 0; channel < numChannels; ++channel)
         {

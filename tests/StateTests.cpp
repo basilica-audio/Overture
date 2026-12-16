@@ -445,6 +445,9 @@ TEST_CASE ("T-S2: a processor restored from v0.2.0-shaped state is BIT-IDENTICAL
             setParam (reference, ParamIDs::mix, 100.0f);
             setParam (reference, ParamIDs::voicing, static_cast<float> (voicingIndex));
             setParam (reference, ParamIDs::oversampling, static_cast<float> (oversamplingIndex));
+            // v0.2.0 semantics: the Classic clipper. A session saved before Clip
+            // Quality existed must load on Classic, not on the new Enhanced default.
+            setParam (reference, ParamIDs::clipQuality, 0.0f);
 
             restored.prepareToPlay (sampleRate, blockSize);
             reference.prepareToPlay (sampleRate, blockSize);

@@ -41,21 +41,18 @@ namespace tbst
 
         //======================================================================
         // Drive: gain into the oversampled clipper (voicing selected via
-        // ParamIDs::voicing). Default 3 dB (v0.2.0: was 8 dB) - the
-        // best-documented canonical workflow for this exact "tight boost in
-        // front of a high-gain amp" technique is clipper drive "at or near
-        // zero" with Level doing the pushing (docs/research-notes.md SS4:
-        // Misha Mansoor's documented approach; Horizon Devices' own Precision
-        // Drive manual: "start with drive near zero... slowly turn up to
-        // around 1-2 [of 10]"). 3 dB is a small, non-zero push that keeps the
-        // clipper audibly alive while sitting in that researched "mostly
-        // clean push" region. Range unchanged (0-40 dB comfortably covers the
-        // reference circuit's own ~21.5-41.5 dB gain-stage range).
+        // ParamIDs::voicing). Default 12 dB (v0.5.x: was 3 dB). At 3 dB the
+        // defaults attenuated the guitar - +1 dB small-signal gain at 1 kHz
+        // and a palm-muted drop-C chug about 10 dB quieter than it went in -
+        // so inserting the plug-in made the amp quieter, the opposite of a
+        // boost. At 12 dB the clipper is engaged enough to compress the pick
+        // attack, which is what lets Level push the mids instead of the peaks
+        // (tests/PresetToneTests.cpp measures this). Range unchanged.
         layout.add (std::make_unique<juce::AudioParameterFloat> (
             juce::ParameterID { ParamIDs::drive, 1 },
             "Drive",
             juce::NormalisableRange<float> (0.0f, 40.0f, 0.01f),
-            3.0f,
+            12.0f,
             juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
         //======================================================================
@@ -127,7 +124,7 @@ namespace tbst
             juce::ParameterID { ParamIDs::level, 1 },
             "Level",
             juce::NormalisableRange<float> (-24.0f, 24.0f, 0.01f),
-            0.0f,
+            2.6f, // fills the headroom: a -12 dBFS DI peaks at -0.3 dBFS with the other defaults
             juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
         //======================================================================
@@ -245,8 +242,8 @@ namespace tbst
             0));
 
         //======================================================================
-        // Clip Quality: "Classic" (index 0, default) is the exact v0.2.0
-        // clipper path, bit for bit. "Enhanced" adds first-order
+        // Clip Quality: "Enhanced" (index 1, the default since the boost-defaults
+        // change) adds first-order
         // antiderivative anti-aliasing to the three memoryless voicings plus
         // a 5 Hz DC blocker on the clipper output - measurably ~20 dB less
         // alias energy at 2x oversampling (tests/AdaaTests.cpp T-A1) with
@@ -258,7 +255,7 @@ namespace tbst
             juce::ParameterID { ParamIDs::clipQuality, 1 },
             "Clip Quality",
             juce::StringArray { "Classic", "Enhanced" },
-            0));
+            1));
 
         return layout;
     }

@@ -395,7 +395,22 @@ void OvertureAudioProcessor::setStateInformation (const void* data, int sizeInBy
         }
     }
 
+    // A session saved before Clip Quality existed (v0.2.0 and earlier) has no
+    // clipQuality value, and replaceState() would hand it the parameter's
+    // default - Enhanced since the boost-defaults change. That session was
+    // made with the Classic clipper, so keep it on Classic and the sound it
+    // was saved with. A session that does carry the value keeps it.
+    auto hasClipQuality = false;
+
+    for (auto* child : xmlState->getChildIterator())
+        if (child->hasTagName ("PARAM") && child->getStringAttribute ("id") == juce::String (ParamIDs::clipQuality))
+            hasClipQuality = true;
+
     apvts.replaceState (juce::ValueTree::fromXml (*xmlState));
+
+    if (! hasClipQuality)
+        if (auto* clipQualityParam = apvts.getParameter (ParamIDs::clipQuality))
+            clipQualityParam->setValueNotifyingHost (clipQualityParam->convertTo0to1 (0.0f));
 
     if (shouldApplyMigratedBiteTilt)
         if (auto* biteTiltParam = apvts.getParameter (ParamIDs::biteTilt))
