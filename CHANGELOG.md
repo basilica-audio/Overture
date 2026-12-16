@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and in every factory preset (not for a saved session, see below). At the old defaults
   (Drive 3 dB, Level 0 dB) the plug-in attenuated the guitar: +1.0 dB at 1 kHz for a quiet
   signal and 10.3 dB LESS RMS than went in on a palm-muted drop-C chug. Now Drive is 12 dB and
-  Level +2.6 dB, which gives +12.6 dB at 1 kHz, +0.9 dB chug RMS and +7.4 dB RMS on the
+  Level +5.3 dB (after the Tone Stage below), which gives +13.0 dB at 1 kHz, +3.5 dB chug RMS and +8.2 dB RMS on the
   reference programme, with its peak at -0.3 dBFS for a -12 dBFS input. All eleven factory
   presets were re-voiced the same way (per-preset before/after table in `docs/presets.md`);
   *Classic Boost* is no longer a copy of *Default*.
@@ -32,6 +32,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Asymmetry 40 %). Enhanced cuts alias energy by about 20 dB at 2x oversampling (`tests/AdaaTests.cpp` T-A1). A session saved by a build
   before Clip Quality existed loads on Classic and keeps its clipper; a session that stores the
   value keeps it.
+- **Bite Tilt is symmetric: 0.15 dB of shelf per percent in both directions, +/-15 dB at the ends.**
+  SOUND-CHANGING for Bite Tilt below -15 % and every positive value. Before, the cut side gave
+  1 dB per percent (ceiling 100 dB) and the boost side 0.12 dB: -25 % cut 12.5 dB at 3 kHz while
+  +25 % boosted 1.5 dB, and -100 % put the -3 dB point at 171 Hz, so half the knob was a mute.
+  A session saved before this change (stateSchema 3 and older) is migrated on load to the same
+  shelf gain on the new taper, clamped at -100 % / +100 %: -6 % becomes -40 %, -3 % becomes
+  -20 %, +25 % becomes +20 %; anything beyond -15 % becomes -100 %. The state schema is now 4.
+  Factory presets were rescaled the same way.
+- **The four voicings sit within about 2 dB of each other at the defaults, and switching voicing is a 10 ms dip instead of a click.**
+  SOUND-CHANGING for Soft Symmetric (-0.8 dB), Hard Clip (-1.5 dB) and Feedback (-3.8 dB), which
+  were up to 3.0 dB (programme) and 5.9 dB (palm-muted chug) louder than Asymmetric at the same
+  settings. A session saved before this build keeps its old levels (the saved state carries a
+  `legacyVoicingLevels` flag that survives re-saving); new sessions and presets get the trim.
+  Switching voicing while audio plays now fades out over 5 ms, changes the voicing and the
+  Feedback solver state at silence, and fades back in over 5 ms. Re-voiced the factory presets'
+  Levels to match.
+- **New parameter Tone Stage (Classic 808 / Open), default Classic 808.** SOUND-CHANGING for new
+  instances, new presets and user presets saved without it. Classic 808 is the TS-808's post-clip
+  low-pass: one pole at about 1.17 kHz after the clipper, -6.4 dB at 3 kHz and -12 dB at 6 kHz
+  relative to 1 kHz (asserted within 0.6 / 0.8 dB at minimum Drive in `tests/EngineTests.cpp`).
+  Open is the old sound. A session saved before this change loads as Open; the four factory
+  presets that depend on a bright top end (Own Distortion, Fuzz-Adjacent Lead, Parallel Grit,
+  De-Fizz Cleanup) and Circuit Drive ship as Open, the rest as Classic 808. Because the
+  default now rolls off the top, Level defaults to +5.3 dB (+2.7 dB) and the Classic 808 presets were
+  raised by the same amount to keep -0.3 dBFS peak. Switching fades over 10 ms. New AU parameter,
+  version hint 600; a table-driven test pins the hint of every parameter. The Tone Stage runs
+  after the downsampler, so it cannot change the aliasing of the clipper. No control in
+  Overture's own window yet (host generic view only).
 - Tests: the bit-identity hashes of the Classic path and the byte-frozen factory presets are
   replaced by tone gates (`tests/PresetToneTests.cpp`: gain at 1 kHz, chug RMS, programme RMS
   and peak for the defaults and every preset) and tolerance-based level goldens.

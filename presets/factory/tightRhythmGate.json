@@ -11,13 +11,14 @@
     "biteAmount": 80.0,
     "kneeSoften": 30.0,
     "asymmetryAmount": 40.0,
-    "biteTilt": -2.0,
-    "level": -0.4,
+    "biteTilt": -13.3,
+    "level": 2.3,
     "mix": 100.0,
     "gate": 1,
     "gateThreshold": -45.0,
     "gateRelease": 0,
     "kneeResponse": 1,
-    "clipQuality": 1
+    "clipQuality": 1,
+    "toneStage": 0
   }
 }

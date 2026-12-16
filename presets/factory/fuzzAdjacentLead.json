@@ -10,9 +10,10 @@
     "voicing": 2,
     "biteAmount": 25.0,
     "kneeSoften": 70.0,
-    "biteTilt": 25.0,
-    "level": -5.8,
+    "biteTilt": 20.0,
+    "level": -4.3,
     "mix": 100.0,
-    "clipQuality": 1
+    "clipQuality": 1,
+    "toneStage": 1
   }
 }

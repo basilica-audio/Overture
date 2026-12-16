@@ -68,10 +68,16 @@ public:
     //                     the attribute exists so future migrations can
     //                     branch on it deterministically instead of
     //                     sniffing for the presence of individual params)
+    //   "4"               Bite Tilt on the symmetric +/-15 dB taper; older
+    //                     values are migrated on load
     //
     // See setStateInformation() and tests/StateTests.cpp (T-S1/T-S4).
     static constexpr const char* stateSchemaAttribute = "stateSchema";
-    static constexpr int currentStateSchemaVersion = 3;
+    static constexpr int currentStateSchemaVersion = 4;
+
+    // Present (and 1) in a session that was saved before the per-voicing level
+    // trim existed; it keeps that session's level. Written back on save.
+    static constexpr const char* legacyVoicingLevelsAttribute = "legacyVoicingLevels";
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -110,6 +116,8 @@ private:
     std::atomic<float>* gateReleaseChoice = nullptr;
     std::atomic<float>* kneeResponseChoice = nullptr;
     std::atomic<float>* clipQualityChoice = nullptr;
+    std::atomic<float>* toneStageChoice = nullptr;
+    std::atomic<bool> legacyVoicingLevels { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OvertureAudioProcessor)
 };

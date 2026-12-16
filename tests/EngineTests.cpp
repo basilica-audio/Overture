@@ -201,6 +201,7 @@ namespace
         // Bite Tilt's own contribution needs a clipper stage that is
         // genuinely unity-gain at this tiny test amplitude.
         engine.setClipperVoicing (ClipperVoicing::softSymmetric);
+        engine.setVoicingLevelMatch (false); // isolate the tilt from the voicing's level trim
         engine.setLevelDb (0.0f);
         engine.setMixProportion (1.0f);
         engine.setBiteTiltPercent (biteTiltPercent);
@@ -271,7 +272,7 @@ TEST_CASE ("Bite Tilt: positive values brighten content above the corner relativ
     CHECK (boostedDb > flatDb + 1.0); // measurable boost above flat, not just noise
 }
 
-TEST_CASE ("Bite Tilt: the boost direction is bounded at +12 dB, so a positive tilt cannot run away "
+TEST_CASE ("Bite Tilt: the boost direction is bounded at +15 dB, so a positive tilt cannot run away "
            "with the output level",
            "[dsp][engine][bitetilt][headroom]")
 {
@@ -293,7 +294,7 @@ TEST_CASE ("Bite Tilt: the boost direction is bounded at +12 dB, so a positive t
     // from below and never peaks above it. The realised boost is therefore
     // bounded by the nominal ceiling at EVERY frequency, at every setting,
     // which is what the sweep below asserts.
-    constexpr double ceilingDb = 12.0; // OvertureEngine::biteTiltMaxBoostDb
+    constexpr double ceilingDb = 15.0; // OvertureEngine::biteTiltMaxDb
     constexpr double numericToleranceDb = 0.1;
 
     const auto boostAt = [] (float tiltPercent, double frequencyHz)
@@ -321,36 +322,35 @@ TEST_CASE ("Bite Tilt: the boost direction is bounded at +12 dB, so a positive t
     CHECK (boostAt (50.0f, 12000.0) > boostAt (25.0f, 12000.0) + 1.0);
 }
 
-TEST_CASE ("Bite Tilt: fully-negative (-100%) subsumes v0.1's entire cut-only Tone range - "
-           "at least as dark as v0.1's fully-closed Tone at the same test frequency",
-           "[dsp][engine][bitetilt][backcompat]")
+TEST_CASE ("Bite Tilt: the cut and boost halves of the knob are mirror images, and -100% leaves the "
+           "lower mids alone",
+           "[dsp][engine][bitetilt][taper]")
 {
-    // v0.1's Tone was a 4th-order Butterworth low-pass, built as two
-    // cascaded 2nd-order sections sharing a cutoff (see the retired
-    // toneFilterQ1/Q2 constants this reconstructs directly via JUCE's
-    // allocating - fine here, this is test setup, not audio-thread code -
-    // IIR::Coefficients::makeLowPass, matching OvertureEngine.cpp's v0.1
-    // priming exactly). "Fully-closed" is the v0.1 Tone parameter's range
-    // minimum, 1000 Hz. This test computes that legacy filter's own
-    // magnitude response directly (juce::dsp::IIR::Coefficients::
-    // getMagnitudeForFrequency(), JUCE 8.0.14) rather than hardcoding a
-    // specific dB figure, so it stays correct even if the exact
-    // biteTiltMaxDb constant is ever retuned.
-    constexpr double legacyToneCutoffHz = 1000.0;
-    constexpr double testFrequencyForComparisonHz = 4000.0; // 2 octaves above the legacy cutoff, matching v0.1's own tone-stack test convention
-    constexpr float legacyToneFilterQ1 = 0.5411961f;
-    constexpr float legacyToneFilterQ2 = 1.3065630f;
+    // The taper this pins: before stateSchema 4 the cut side gave 1 dB of shelf
+    // per percent and the boost side 0.12 dB, so -25 % cut 12.5 dB at 3 kHz and
+    // +25 % boosted 1.5 dB, and -100 % put the -3 dB point at 171 Hz. Both
+    // halves are now 0.15 dB per percent.
+    const auto changeAt = [] (float tiltPercent, double frequencyHz)
+    {
+        return measureBiteTiltAttenuationDb (tiltPercent, frequencyHz)
+                - measureBiteTiltAttenuationDb (0.0f, frequencyHz);
+    };
 
-    const auto stage1 = juce::dsp::IIR::Coefficients<float>::makeLowPass (testSampleRate, legacyToneCutoffHz, legacyToneFilterQ1);
-    const auto stage2 = juce::dsp::IIR::Coefficients<float>::makeLowPass (testSampleRate, legacyToneCutoffHz, legacyToneFilterQ2);
+    for (const float percent : { 25.0f, 50.0f, 100.0f })
+        for (const double frequencyHz : { 1000.0, 3000.0, 8000.0, 12000.0 })
+        {
+            INFO ("+/-" << percent << "% at " << frequencyHz << " Hz");
+            CHECK (changeAt (-percent, frequencyHz) == Catch::Approx (-changeAt (percent, frequencyHz)).margin (0.5));
+        }
 
-    const auto legacyMagnitude = stage1->getMagnitudeForFrequency (testFrequencyForComparisonHz, testSampleRate)
-                                  * stage2->getMagnitudeForFrequency (testFrequencyForComparisonHz, testSampleRate);
-    const auto legacyAttenuationDb = 20.0 * std::log10 (legacyMagnitude);
+    // The cut is a shelf, not a low-pass: even fully negative it stays out of
+    // the range the guitar lives in.
+    CHECK (changeAt (-100.0f, 1500.0) > -3.0);
+    CHECK (changeAt (-100.0f, 12000.0) < -13.0);
 
-    const auto newAttenuationDb = measureBiteTiltAttenuationDb (-100.0f, testFrequencyForComparisonHz);
-
-    CHECK (newAttenuationDb <= legacyAttenuationDb);
+    // And it is a usable control: the first quarter of the half-turn is a
+    // quarter of the range, not nearly all of it.
+    CHECK (changeAt (-25.0f, 12000.0) > changeAt (-100.0f, 12000.0) * 0.4);
 }
 
 TEST_CASE ("Engine clipper voicing: switching voicing changes the output for a hot input", "[dsp][engine][voicing]")
@@ -721,6 +721,7 @@ namespace v030
     inline GoldenLevels runGoldenFixture (int voicingIndex, int oversamplingPow2)
     {
         OvertureEngine engine;
+        engine.setVoicingLevelMatch (false); // the goldens pin the voicings' own level
         engine.setOversamplingFactorPow2 (oversamplingPow2);
 
         juce::dsp::ProcessSpec spec { 48000.0, 512, 2 };
@@ -1219,4 +1220,169 @@ TEST_CASE ("Engine setters ignore non-finite values", "[engine][nonfinite]")
     for (int channel = 0; channel < 2; ++channel)
         for (int sample = 0; sample < 512; ++sample)
             REQUIRE (juce::exactlyEqual (a.getSample (channel, sample), b.getSample (channel, sample)));
+}
+
+TEST_CASE ("Voicing switch: a 10 ms dip through silence, no click and no overshoot",
+           "[dsp][engine][voicing][crossfade]")
+{
+    constexpr int blocks = 40;
+    constexpr int switchBlock = 20;
+
+    const auto render = [&] (ClipperVoicing first, ClipperVoicing second)
+    {
+        OvertureEngine engine;
+        engine.setDriveDb (12.0f);
+        engine.setLevelDb (0.0f);
+        engine.setMixProportion (1.0f);
+        engine.setClipperVoicing (first);
+        engine.prepare (makeTestSpec (1));
+
+        std::vector<float> out;
+        juce::AudioBuffer<float> buffer (1, testBlockSize);
+
+        for (int block = 0; block < blocks; ++block)
+        {
+            if (block == switchBlock)
+                engine.setClipperVoicing (second);
+
+            TestHelpers::fillWithSine (buffer, testSampleRate, 220.0, 0.25f, static_cast<juce::int64> (block) * testBlockSize);
+            juce::dsp::AudioBlock<float> audioBlock (buffer);
+            engine.process (audioBlock);
+            out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + testBlockSize);
+        }
+
+        return out;
+    };
+
+    const auto switched = render (ClipperVoicing::asymmetric, ClipperVoicing::feedback);
+    const auto steadyBefore = render (ClipperVoicing::asymmetric, ClipperVoicing::asymmetric);
+    const auto steadyAfter = render (ClipperVoicing::feedback, ClipperVoicing::feedback);
+
+    const auto peakOf = [] (const std::vector<float>& v, size_t from, size_t to)
+    {
+        float peak = 0.0f;
+        for (auto i = from; i < to; ++i) peak = std::max (peak, std::abs (v[i]));
+        return peak;
+    };
+    const auto maxStep = [] (const std::vector<float>& v, size_t from, size_t to)
+    {
+        float step = 0.0f;
+        for (auto i = from + 1; i < to; ++i) step = std::max (step, std::abs (v[i] - v[i - 1]));
+        return step;
+    };
+
+    const auto from = static_cast<size_t> (switchBlock * testBlockSize);
+    const auto to = from + static_cast<size_t> (testSampleRate * 0.040);
+    const auto all = switched.size();
+
+    // The dip: the signal does go close to silent in the middle of the switch.
+    const auto fullScale = std::max (peakOf (steadyBefore, from, to), peakOf (steadyAfter, from, to));
+    float smallestEnvelope = fullScale;
+
+    for (auto i = from; i + 96 < to; i += 96)
+        smallestEnvelope = std::min (smallestEnvelope, peakOf (switched, i, i + 96));
+
+    CHECK (smallestEnvelope < 0.1f * fullScale);
+
+    // No overshoot and no click: nothing louder than either steady state, and
+    // no sample step larger than the steeper of the two steady states.
+    CHECK (peakOf (switched, from, to) <= 1.05f * fullScale);
+    CHECK (maxStep (switched, from, to) <= 1.2f * std::max (maxStep (steadyBefore, from, to), maxStep (steadyAfter, from, to)));
+
+    // And it lands on the new voicing.
+    const auto tailFrom = all - static_cast<size_t> (testBlockSize) * 4;
+    CHECK (peakOf (switched, tailFrom, all) == Catch::Approx (peakOf (steadyAfter, tailFrom, all)).epsilon (0.05));
+}
+
+TEST_CASE ("Tone Stage: Classic 808 follows a one-pole low-pass at minimum Drive, Open is transparent",
+           "[dsp][engine][tonestage]")
+{
+    // Soft Symmetric at 0 dB Drive and a tiny signal is unity gain (see
+    // measureBiteTiltAttenuationDb), so what is left is the Tone Stage itself.
+    const auto measure = [] (bool open, double frequencyHz)
+    {
+        OvertureEngine engine;
+        engine.setDriveDb (0.0f);
+        engine.setTightFrequencyHz (20.0f);
+        engine.setBiteAmountPercent (0.0f);
+        engine.setKneeSoftenPercent (0.0f);
+        engine.setClipperVoicing (ClipperVoicing::softSymmetric);
+        engine.setVoicingLevelMatch (false);
+        engine.setLevelDb (0.0f);
+        engine.setMixProportion (1.0f);
+        engine.setToneStageOpen (open);
+        engine.prepare (makeTestSpec (2));
+
+        constexpr float amplitude = 0.01f;
+        juce::AudioBuffer<float> warmup (2, testBlockSize * 4);
+        TestHelpers::fillWithSine (warmup, testSampleRate, frequencyHz, amplitude, 0);
+        { juce::dsp::AudioBlock<float> b (warmup); engine.process (b); }
+
+        juce::AudioBuffer<float> measured (2, testBlockSize);
+        TestHelpers::fillWithSine (measured, testSampleRate, frequencyHz, amplitude, testBlockSize * 4);
+        { juce::dsp::AudioBlock<float> b (measured); engine.process (b); }
+
+        return 20.0 * std::log10 (TestHelpers::rms (measured) / (static_cast<double> (amplitude) / std::sqrt (2.0)));
+    };
+
+    const auto onePoleDb = [] (double frequencyHz)
+    {
+        const auto ratio = frequencyHz / 1170.0;
+        return -10.0 * std::log10 (1.0 + ratio * ratio);
+    };
+
+    for (const double frequencyHz : { 200.0, 700.0, 1000.0, 3000.0, 6000.0 })
+    {
+        INFO (frequencyHz << " Hz");
+        // The clipper and the bite/DC stages add a few tenths of a dB of their
+        // own; compare against Open at the same frequency.
+        const auto classicRelativeDb = measure (false, frequencyHz) - measure (true, frequencyHz);
+        CHECK (classicRelativeDb == Catch::Approx (onePoleDb (frequencyHz)).margin (0.5));
+        CHECK (measure (true, frequencyHz) == Catch::Approx (0.0).margin (0.5));
+    }
+
+    // The two documented points of the Classic 808 curve, relative to 1 kHz.
+    const auto relativeToOneKiloHertz = [&] (double frequencyHz)
+    {
+        return (measure (false, frequencyHz) - measure (true, frequencyHz))
+                - (measure (false, 1000.0) - measure (true, 1000.0));
+    };
+    CHECK (relativeToOneKiloHertz (3000.0) == Catch::Approx (-6.4).margin (0.6));
+    CHECK (relativeToOneKiloHertz (6000.0) == Catch::Approx (-11.9).margin (0.8));
+}
+
+TEST_CASE ("Tone Stage: switching between Classic 808 and Open does not click",
+           "[dsp][engine][tonestage]")
+{
+    OvertureEngine engine;
+    engine.setDriveDb (12.0f);
+    engine.setLevelDb (0.0f);
+    engine.setMixProportion (1.0f);
+    engine.setToneStageOpen (false);
+    engine.prepare (makeTestSpec (1));
+
+    juce::AudioBuffer<float> buffer (1, testBlockSize);
+    float largestStep = 0.0f, previous = 0.0f, largestSample = 0.0f;
+
+    for (int block = 0; block < 60; ++block)
+    {
+        if (block % 10 == 5)
+            engine.setToneStageOpen ((block / 10) % 2 == 0);
+
+        TestHelpers::fillWithSine (buffer, testSampleRate, 330.0, 0.3f, static_cast<juce::int64> (block) * testBlockSize);
+        juce::dsp::AudioBlock<float> b (buffer);
+        engine.process (b);
+
+        for (int i = 0; i < testBlockSize; ++i)
+        {
+            const auto x = buffer.getSample (0, i);
+            if (block > 3) largestStep = std::max (largestStep, std::abs (x - previous));
+            largestSample = std::max (largestSample, std::abs (x));
+            previous = x;
+        }
+    }
+
+    // A 330 Hz clipped tone steps by at most about 2 * pi * 330 / 48000 of its
+    // peak per sample, plus the clipper's edges; a click would be several times that.
+    CHECK (largestStep < 0.35f * largestSample);
 }

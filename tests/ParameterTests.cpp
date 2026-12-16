@@ -1,3 +1,4 @@
+#include <map>
 #include "PluginProcessor.h"
 #include "params/ParameterIds.h"
 
@@ -62,6 +63,8 @@ TEST_CASE ("Processor instantiates with the expected parameters", "[processor][p
             // v0.3.0
             ParamIDs::gate, ParamIDs::gateThreshold, ParamIDs::gateRelease,
             ParamIDs::kneeResponse, ParamIDs::clipQuality,
+            // v0.6.0
+            ParamIDs::toneStage,
         };
 
         for (const auto* id : allIds)
@@ -78,8 +81,8 @@ TEST_CASE ("Processor instantiates with the expected parameters", "[processor][p
         // v0.1.0 had 8; v0.2.0 removes `tone` and adds `biteAmount`,
         // `kneeSoften`, `asymmetryAmount`, `biteTilt` -> 8 - 1 + 4 = 11.
         // v0.3.0 adds `gate`, `gateThreshold`, `gateRelease`,
-        // `kneeResponse`, `clipQuality` -> 16.
-        CHECK (apvts.processor.getParameters().size() == 16);
+        // `kneeResponse`, `clipQuality` -> 16; v0.6.0 adds `toneStage` -> 17.
+        CHECK (apvts.processor.getParameters().size() == 17);
     }
 
     SECTION ("Tight: high-pass pre-emphasis defaults and range (v0.2.0: default 130 -> 100 Hz)")
@@ -120,7 +123,7 @@ TEST_CASE ("Processor instantiates with the expected parameters", "[processor][p
 
     SECTION ("Level: output trim defaults and range")
     {
-        checkFloatDefault (apvts, ParamIDs::level, 2.6f);
+        checkFloatDefault (apvts, ParamIDs::level, 5.3f);
         checkFloatRange (apvts, ParamIDs::level, -24.0f, 24.0f);
     }
 
@@ -211,6 +214,16 @@ TEST_CASE ("Processor instantiates with the expected parameters", "[processor][p
         CHECK (static_cast<int> (ClipQualityMode::enhanced) == 1);
     }
 
+    SECTION ("Tone Stage: two choices, defaults to Classic 808 (index 0)")
+    {
+        auto* param = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (ParamIDs::toneStage));
+        REQUIRE (param != nullptr);
+        CHECK (param->choices.size() == 2);
+        CHECK (param->getIndex() == 0);
+        CHECK (param->choices[0] == juce::String ("Classic 808"));
+        CHECK (param->choices[1] == juce::String ("Open"));
+    }
+
     SECTION ("Oversampling: three choices, defaults to 4x")
     {
         auto* param = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (ParamIDs::oversampling));
@@ -228,4 +241,41 @@ TEST_CASE ("getBypassParameter() returns the host-visible Bypass parameter", "[p
     auto* bypassParam = processor.getBypassParameter();
     REQUIRE (bypassParam != nullptr);
     CHECK (bypassParam == processor.apvts.getParameter (ParamIDs::bypass));
+}
+
+// AU version hints (basilica-audio/.github#14). A parameter that shipped keeps
+// its hint for ever: changing it makes hosts lose the automation of every saved
+// session. A parameter first shipped in a later release carries that release's
+// major*10000 + minor*100 + patch, so v0.6.0 is 600. Table-driven: adding a
+// parameter without an entry here fails the count check.
+TEST_CASE ("AU version hints: shipped parameters keep hint 1, new ones carry their release",
+           "[params][auhint]")
+{
+    OvertureAudioProcessor processor;
+
+    static const std::map<juce::String, int> expectedHints {
+        // Shipped up to and including v0.5.0
+        { ParamIDs::tight, 1 }, { ParamIDs::drive, 1 }, { ParamIDs::biteAmount, 1 },
+        { ParamIDs::kneeSoften, 1 }, { ParamIDs::asymmetryAmount, 1 }, { ParamIDs::biteTilt, 1 },
+        { ParamIDs::level, 1 }, { ParamIDs::mix, 1 }, { ParamIDs::bypass, 1 },
+        { ParamIDs::voicing, 1 }, { ParamIDs::oversampling, 1 }, { ParamIDs::gate, 1 },
+        { ParamIDs::gateThreshold, 1 }, { ParamIDs::gateRelease, 1 }, { ParamIDs::kneeResponse, 1 },
+        { ParamIDs::clipQuality, 1 },
+        // First shipped in v0.6.0
+        { ParamIDs::toneStage, 600 },
+    };
+
+    const auto& parameters = processor.getParameters();
+    CHECK (static_cast<size_t> (parameters.size()) == expectedHints.size());
+
+    for (auto* parameter : parameters)
+    {
+        auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter);
+        REQUIRE (withId != nullptr);
+
+        const auto found = expectedHints.find (withId->paramID);
+        INFO ("parameter " << withId->paramID);
+        REQUIRE (found != expectedHints.end());
+        CHECK (withId->getVersionHint() == found->second);
+    }
 }

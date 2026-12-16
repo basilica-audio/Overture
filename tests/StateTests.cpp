@@ -200,7 +200,7 @@ TEST_CASE ("State migration: legacy tone=8000 Hz (v0.1 fully-open) maps to biteT
     CHECK (biteTiltParam->convertFrom0to1 (biteTiltParam->getValue()) == Catch::Approx (0.0f).margin (0.05f));
 }
 
-TEST_CASE ("State migration: legacy tone=4500 Hz (midpoint) maps to an intermediate negative biteTilt",
+TEST_CASE ("State migration: legacy tone=4500 Hz (midpoint) maps to a negative biteTilt",
            "[state][migration]")
 {
     OvertureAudioProcessor processor;
@@ -214,7 +214,7 @@ TEST_CASE ("State migration: legacy tone=4500 Hz (midpoint) maps to an intermedi
 
     const auto migrated = biteTiltParam->convertFrom0to1 (biteTiltParam->getValue());
     CHECK (migrated < 0.0f);  // v0.1's Tone could only ever darken - migration must never produce a positive/bright value
-    CHECK (migrated > -100.0f);
+    CHECK (migrated >= -100.0f); // 50 dB of old shelf gain is far beyond the new +/-15 dB range, so it clamps
 }
 
 TEST_CASE ("State migration: new-in-v0.2.0 parameters fall back to their own defaults, not zero/garbage",
@@ -386,7 +386,7 @@ TEST_CASE ("T-S1: a v0.2.0-shaped state (no new params, no schema attribute) loa
     setParam (ParamIDs::kneeResponse, 1.0f);
     setParam (ParamIDs::clipQuality, 1.0f);
 
-    const auto blob = makeV020StateBlob (processor.apvts, 220.0f, 19.0f, 71.0f, 55.0f, 66.0f, -33.0f, -4.0f, 88.0f, 1, 2);
+    const auto blob = makeV020StateBlob (processor.apvts, 220.0f, 19.0f, 71.0f, 55.0f, 66.0f, -6.0f, -4.0f, 88.0f, 1, 2);
     processor.setStateInformation (blob.getData(), static_cast<int> (blob.getSize()));
 
     // Exact equality, not Approx: these are defaults, not computed values.
@@ -399,7 +399,7 @@ TEST_CASE ("T-S1: a v0.2.0-shaped state (no new params, no schema attribute) loa
     // ...and the v0.2.0 values themselves survived.
     CHECK (processor.apvts.getRawParameterValue (ParamIDs::tight)->load() == Catch::Approx (220.0f));
     CHECK (processor.apvts.getRawParameterValue (ParamIDs::drive)->load() == Catch::Approx (19.0f));
-    CHECK (processor.apvts.getRawParameterValue (ParamIDs::biteTilt)->load() == Catch::Approx (-33.0f));
+    CHECK (processor.apvts.getRawParameterValue (ParamIDs::biteTilt)->load() == Catch::Approx (-40.0f).margin (0.1f)); // -6 dB of old shelf gain on the new 0.15 dB-per-percent taper
     CHECK (static_cast<int> (processor.apvts.getRawParameterValue (ParamIDs::voicing)->load()) == 1);
 }
 
@@ -421,7 +421,7 @@ TEST_CASE ("T-S2: a processor restored from v0.2.0-shaped state is BIT-IDENTICAL
             OvertureAudioProcessor reference;
 
             const auto blob = makeV020StateBlob (restored.apvts, 145.0f, 21.0f, 55.0f, 45.0f, 62.0f,
-                                                 -18.0f, -2.5f, 100.0f, voicingIndex, oversamplingIndex);
+                                                 -6.0f, -2.5f, 100.0f, voicingIndex, oversamplingIndex);
 
             restored.setStateInformation (blob.getData(), static_cast<int> (blob.getSize()));
 
@@ -435,12 +435,21 @@ TEST_CASE ("T-S2: a processor restored from v0.2.0-shaped state is BIT-IDENTICAL
                 param->setValueNotifyingHost (param->convertTo0to1 (realValue));
             };
 
+            // A v0.2.0 build had no per-voicing level trim: loading an empty,
+            // schema-less state is what marks the reference as such a session.
+            {
+                juce::XmlElement empty (reference.apvts.state.getType().toString());
+                juce::MemoryBlock emptyBlock;
+                juce::AudioProcessor::copyXmlToBinary (empty, emptyBlock);
+                reference.setStateInformation (emptyBlock.getData(), static_cast<int> (emptyBlock.getSize()));
+            }
+
             setParam (reference, ParamIDs::tight, 145.0f);
             setParam (reference, ParamIDs::drive, 21.0f);
             setParam (reference, ParamIDs::biteAmount, 55.0f);
             setParam (reference, ParamIDs::kneeSoften, 45.0f);
             setParam (reference, ParamIDs::asymmetryAmount, 62.0f);
-            setParam (reference, ParamIDs::biteTilt, -18.0f);
+            setParam (reference, ParamIDs::biteTilt, -40.0f); // the old -6 dB shelf gain on the new taper
             setParam (reference, ParamIDs::level, -2.5f);
             setParam (reference, ParamIDs::mix, 100.0f);
             setParam (reference, ParamIDs::voicing, static_cast<float> (voicingIndex));
@@ -483,7 +492,7 @@ TEST_CASE ("T-S2: a processor restored from v0.2.0-shaped state is BIT-IDENTICAL
 }
 
 // T-S4
-TEST_CASE ("T-S4: schema-v3 round-trip preserves every new parameter exactly and stamps stateSchema=3",
+TEST_CASE ("T-S4: schema-v3 round-trip preserves every new parameter exactly and stamps stateSchema=4",
            "[state][v030]")
 {
     OvertureAudioProcessor processor;
@@ -507,7 +516,7 @@ TEST_CASE ("T-S4: schema-v3 round-trip preserves every new parameter exactly and
     processor.getStateInformation (saved);
     REQUIRE (saved.getSize() > 0);
 
-    CHECK (readStateSchemaAttribute (saved) == juce::String ("3"));
+    CHECK (readStateSchemaAttribute (saved) == juce::String ("4"));
 
     // Reset everything back to defaults, then restore.
     for (const char* id : { ParamIDs::gate, ParamIDs::gateThreshold, ParamIDs::gateRelease,
@@ -531,7 +540,7 @@ TEST_CASE ("T-S4: schema-v3 round-trip preserves every new parameter exactly and
     // Saving again must keep the stamp (it is written, not merely echoed).
     juce::MemoryBlock resaved;
     processor.getStateInformation (resaved);
-    CHECK (readStateSchemaAttribute (resaved) == juce::String ("3"));
+    CHECK (readStateSchemaAttribute (resaved) == juce::String ("4"));
 }
 
 // T-S5
@@ -642,4 +651,132 @@ TEST_CASE ("Malformed state data leaves the current settings untouched", "[state
     processor.setStateInformation (garbage.getData(), static_cast<int> (garbage.getSize()));
 
     CHECK (drive->getValue() == Catch::Approx (0.75f).margin (1e-5));
+}
+
+TEST_CASE ("State migration: Bite Tilt keeps its shelf gain when a pre-schema-4 session moves to the symmetric taper",
+           "[state][migration][taper]")
+{
+    const auto loadedTilt = [] (float savedTilt, bool stamped)
+    {
+        OvertureAudioProcessor processor;
+        processor.prepareToPlay (48000.0, 512);
+
+        juce::XmlElement xml (processor.apvts.state.getType().toString());
+        auto* node = xml.createNewChildElement ("PARAM");
+        node->setAttribute ("id", ParamIDs::biteTilt);
+        node->setAttribute ("value", static_cast<double> (savedTilt));
+
+        if (stamped)
+            xml.setAttribute (OvertureAudioProcessor::stateSchemaAttribute, "4");
+
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (xml, block);
+        processor.setStateInformation (block.getData(), static_cast<int> (block.getSize()));
+
+        return processor.apvts.getRawParameterValue (ParamIDs::biteTilt)->load();
+    };
+
+    // Old taper: 1 dB of shelf per percent on the cut side, 0.12 dB on the boost side.
+    CHECK (loadedTilt (-6.0f, false) == Catch::Approx (-40.0f).margin (0.1f));
+    CHECK (loadedTilt (-3.0f, false) == Catch::Approx (-20.0f).margin (0.1f));
+    CHECK (loadedTilt (-50.0f, false) == Catch::Approx (-100.0f));
+    CHECK (loadedTilt (25.0f, false) == Catch::Approx (20.0f).margin (0.1f));
+    CHECK (loadedTilt (100.0f, false) == Catch::Approx (80.0f).margin (0.1f));
+    CHECK (loadedTilt (0.0f, false) == Catch::Approx (0.0f).margin (0.01f));
+
+    // A session saved by this build carries the new schema and is left alone.
+    CHECK (loadedTilt (-6.0f, true) == Catch::Approx (-6.0f).margin (0.1f));
+    CHECK (loadedTilt (40.0f, true) == Catch::Approx (40.0f).margin (0.1f));
+}
+
+TEST_CASE ("State migration: a pre-schema-4 session keeps its voicing levels, a new one gets the level match",
+           "[state][migration][voicing]")
+{
+    const auto renderRms = [] (bool stamped, bool legacyAttribute)
+    {
+        OvertureAudioProcessor processor;
+
+        juce::XmlElement xml (processor.apvts.state.getType().toString());
+        const auto add = [&xml] (const char* id, double value)
+        {
+            auto* node = xml.createNewChildElement ("PARAM");
+            node->setAttribute ("id", id);
+            node->setAttribute ("value", value);
+        };
+        add (ParamIDs::voicing, 3.0); // Feedback: the one with the largest trim
+        add (ParamIDs::level, 0.0);
+        add (ParamIDs::clipQuality, 1.0);
+        add (ParamIDs::toneStage, 1.0); // Open: keeps the comparison about the voicing trim only
+
+        if (stamped)
+            xml.setAttribute (OvertureAudioProcessor::stateSchemaAttribute, "4");
+
+        if (legacyAttribute)
+            xml.setAttribute (OvertureAudioProcessor::legacyVoicingLevelsAttribute, 1);
+
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (xml, block);
+        processor.setStateInformation (block.getData(), static_cast<int> (block.getSize()));
+        processor.prepareToPlay (48000.0, 512);
+
+        juce::AudioBuffer<float> buffer (2, 512);
+        double sum = 0.0;
+        juce::MidiBuffer midi;
+
+        for (int block2 = 0; block2 < 16; ++block2)
+        {
+            TestHelpers::fillWithSine (buffer, 48000.0, 220.0, 0.25f, static_cast<juce::int64> (block2) * 512);
+            processor.processBlock (buffer, midi);
+
+            if (block2 >= 8)
+                sum += TestHelpers::rms (buffer);
+        }
+
+        // Round trip: a legacy session stays legacy when it is saved again.
+        juce::MemoryBlock saved;
+        processor.getStateInformation (saved);
+        const std::unique_ptr<juce::XmlElement> savedXml (juce::AudioProcessor::getXmlFromBinary (saved.getData(), static_cast<int> (saved.getSize())));
+        const auto savedAsLegacy = savedXml->getIntAttribute (OvertureAudioProcessor::legacyVoicingLevelsAttribute, 0) == 1;
+        CHECK (savedAsLegacy == (! stamped || legacyAttribute));
+
+        return sum / 8.0;
+    };
+
+    const auto legacy = renderRms (false, false);
+    const auto stampedLegacy = renderRms (true, true);
+    const auto modern = renderRms (true, false);
+
+    CHECK (legacy == Catch::Approx (stampedLegacy).epsilon (1.0e-4));
+
+    // Feedback's trim is -3.8 dB: the modern session is that much quieter.
+    CHECK (20.0 * std::log10 (modern / legacy) == Catch::Approx (-3.8).margin (0.15));
+}
+
+TEST_CASE ("State migration: sessions saved before Tone Stage load as Open, new sessions as Classic 808",
+           "[state][migration][tonestage]")
+{
+    const auto loadedToneStage = [] (bool stamped, bool withExplicitValue)
+    {
+        OvertureAudioProcessor processor;
+        juce::XmlElement xml (processor.apvts.state.getType().toString());
+
+        if (withExplicitValue)
+        {
+            auto* node = xml.createNewChildElement ("PARAM");
+            node->setAttribute ("id", ParamIDs::toneStage);
+            node->setAttribute ("value", 0.0);
+        }
+
+        if (stamped)
+            xml.setAttribute (OvertureAudioProcessor::stateSchemaAttribute, "4");
+
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (xml, block);
+        processor.setStateInformation (block.getData(), static_cast<int> (block.getSize()));
+        return static_cast<int> (processor.apvts.getRawParameterValue (ParamIDs::toneStage)->load());
+    };
+
+    CHECK (loadedToneStage (false, false) == 1); // old session: Open, the sound it was saved with
+    CHECK (loadedToneStage (true, false) == 0);  // this build's session without the value: the default
+    CHECK (loadedToneStage (true, true) == 0);   // explicit Classic 808 survives
 }

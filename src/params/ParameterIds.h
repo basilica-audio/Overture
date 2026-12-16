@@ -137,4 +137,5 @@ namespace ParamIDs
     // control. Has no effect on the Feedback voicing, which is a circuit
     // solver rather than a transfer curve (and always runs the DC blocker).
     inline constexpr auto clipQuality = "clipQuality";
+    inline constexpr auto toneStage = "toneStage";
 }

@@ -1,5 +1,6 @@
 #include "OvertureEngine.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "KneeSoftening.h"
@@ -64,6 +65,9 @@ void OvertureEngine::prepare (const juce::dsp::ProcessSpec& spec)
     oversampledSpec.numChannels = spec.numChannels;
     biteShelf.prepare (oversampledSpec);
 
+    voicingGainRamp.assign (static_cast<size_t> (oversampledSpec.maximumBlockSize), 1.0f);
+    voicingFadeHalfSamples = juce::jmax (1, static_cast<int> (std::llround (sampleRate * voicingFadeHalfSeconds)));
+
     biteTiltShelf.prepare (spec);
     outputLevel.setRampDurationSeconds (smoothingTimeSeconds);
     outputLevel.prepare (spec);
@@ -86,6 +90,11 @@ void OvertureEngine::prepare (const juce::dsp::ProcessSpec& spec)
 
     adaaWaveshaper.prepare (static_cast<int> (spec.numChannels));
     dcBlocker.prepare (sampleRate, static_cast<int> (spec.numChannels));
+
+    toneStageCoefficient = std::exp (-juce::MathConstants<float>::twoPi * toneStageCutoffHz / static_cast<float> (sampleRate));
+    toneStageBlendStep = 1.0f / juce::jmax (1.0f, static_cast<float> (sampleRate) * toneStageFadeSeconds);
+    toneStageState.assign (spec.numChannels, 0.0f);
+    toneStageBlend = toneStageOpenTarget ? 1.0f : 0.0f;
     kneeEnvelope.prepare (static_cast<int> (spec.numChannels), kneeEnvelopeReleaseSeconds, oversampledSampleRate);
 
     // Force the first sub-block after every prepare() to recompute every
@@ -151,6 +160,11 @@ void OvertureEngine::prepare (const juce::dsp::ProcessSpec& spec)
 
 void OvertureEngine::reset()
 {
+    activeVoicing = currentVoicing;
+    voicingFade = VoicingFade::idle;
+    voicingFadeGain = 1.0f;
+    voicingFadeArmed = false;
+
     tightHighPass.reset();
     driveGain.reset();
 
@@ -166,6 +180,8 @@ void OvertureEngine::reset()
     feedbackStage.reset();
     adaaWaveshaper.reset();
     dcBlocker.reset();
+    std::fill (toneStageState.begin(), toneStageState.end(), 0.0f);
+    toneStageBlend = toneStageOpenTarget ? 1.0f : 0.0f;
     kneeEnvelope.reset (0.0);
 }
 
@@ -294,6 +310,11 @@ void OvertureEngine::setBiteTiltPercent (float newBiteTiltPercent)
 void OvertureEngine::setClipperVoicing (ClipperVoicing newVoicing) noexcept
 {
     currentVoicing = newVoicing;
+
+    // Nothing has played since prepare()/reset(), so there is nothing to fade
+    // out of: take the new voicing at once.
+    if (! voicingFadeArmed)
+        activeVoicing = newVoicing;
 }
 
 void OvertureEngine::setOversamplingFactorPow2 (int newFactorPow2) noexcept
@@ -451,7 +472,47 @@ void OvertureEngine::processSubBlock (juce::dsp::AudioBlock<float>& block)
     const auto asymmetryAmountPercent = asymmetryAmountSmoothed.skip (static_cast<int> (numSamples));
     const auto biteTiltPercent = biteTiltSmoothed.skip (static_cast<int> (numSamples));
 
-    const auto isFeedbackVoicing = currentVoicing == ClipperVoicing::feedback;
+    // Voicing switch: fade out, change at silence, fade in (see activeVoicing).
+    // Advanced once per sub-block; the ramp is applied per sample below.
+    auto fadeStartGain = voicingFadeGain;
+
+    if (voicingFadeArmed)
+    {
+        if (voicingFade == VoicingFade::fadingOut && voicingFadeGain <= 0.0f)
+        {
+            activeVoicing = currentVoicing;
+            voicingFade = VoicingFade::fadingIn;
+
+            // The output is silent, so everything that belonged to the old
+            // voicing can be put in the new one's starting state without a
+            // sound: the pre-clipper gain (Feedback runs it flat, the others at
+            // Drive), the Feedback solver and the anti-aliasing state.
+            driveGain.setGainDecibels (activeVoicing == ClipperVoicing::feedback ? 0.0f : lastDriveDb);
+            driveGain.reset();
+            feedbackStage.reset();
+            feedbackStage.snapSmoothingToTarget();
+            adaaWaveshaper.reset();
+        }
+        else if (voicingFade == VoicingFade::idle && activeVoicing != currentVoicing)
+            voicingFade = VoicingFade::fadingOut;
+
+        const auto fadeStep = static_cast<float> (numSamples) / static_cast<float> (voicingFadeHalfSamples);
+
+        if (voicingFade == VoicingFade::fadingOut)
+            voicingFadeGain = juce::jmax (0.0f, voicingFadeGain - fadeStep);
+        else if (voicingFade == VoicingFade::fadingIn)
+        {
+            voicingFadeGain = juce::jmin (1.0f, voicingFadeGain + fadeStep);
+
+            if (voicingFadeGain >= 1.0f)
+                voicingFade = VoicingFade::idle;
+        }
+
+    }
+
+    voicingFadeArmed = true;
+    const auto fadeEndGain = voicingFadeGain;
+    const auto isFeedbackVoicing = activeVoicing == ClipperVoicing::feedback;
     const auto useAdaa = clipQualityMode == ClipQualityMode::enhanced && ! isFeedbackVoicing;
 
     // Non-allocating coefficient update (issue #12): ArrayCoefficients::
@@ -612,11 +673,34 @@ void OvertureEngine::processSubBlock (juce::dsp::AudioBlock<float>& block)
                                              : driveProxyIntensity01;
 
                 const auto raw = useAdaa
-                                     ? adaaWaveshaper.process (static_cast<int> (channel), u, currentVoicing, asymmetryA)
-                                     : ClipperVoicings::processSample (u, currentVoicing, asymmetryA);
+                                     ? adaaWaveshaper.process (static_cast<int> (channel), u, activeVoicing, asymmetryA)
+                                     : ClipperVoicings::processSample (u, activeVoicing, asymmetryA);
 
                 const auto kneeBlend01 = kneeSoften01 * intensity01;
                 channelData[sample] = kneeBlend01 > 0.0f ? KneeSoftening::apply (raw, kneeBlend01) : raw;
+            }
+        }
+    }
+
+    // Voicing level trim and the voicing-switch dip, per oversampled sample.
+    // Skipped when both are unity so the default voicing stays bit-identical.
+    {
+        const auto trimGain = voicingLevelMatch ? juce::Decibels::decibelsToGain (voicingTrimDb[static_cast<size_t> (activeVoicing)]) : 1.0f;
+
+        if (fadeStartGain != 1.0f || fadeEndGain != 1.0f || trimGain != 1.0f)
+        {
+            const auto count = juce::jmin (numOversampledSamples, voicingGainRamp.size());
+            const auto slope = count > 0 ? (fadeEndGain - fadeStartGain) / static_cast<float> (count) : 0.0f;
+
+            for (size_t sample = 0; sample < count; ++sample)
+                voicingGainRamp[sample] = (fadeStartGain + slope * static_cast<float> (sample + 1)) * trimGain;
+
+            for (size_t channel = 0; channel < numOversampledChannels; ++channel)
+            {
+                auto* channelData = oversampledBlock.getChannelPointer (channel);
+
+                for (size_t sample = 0; sample < count; ++sample)
+                    channelData[sample] *= voicingGainRamp[sample];
             }
         }
     }
@@ -640,6 +724,48 @@ void OvertureEngine::processSubBlock (juce::dsp::AudioBlock<float>& block)
         }
     }
 
+    // Tone Stage (see setToneStageOpen): a one-pole low-pass blended with the
+    // dry signal. Fully Open and settled is an exact pass-through.
+    {
+        const auto target = toneStageOpenTarget ? 1.0f : 0.0f;
+        const auto a = toneStageCoefficient;
+
+        if (toneStageBlend != target || target == 0.0f)
+        {
+            const auto startBlend = toneStageBlend;
+
+            for (size_t channel = 0; channel < numChannels; ++channel)
+            {
+                auto* channelData = block.getChannelPointer (channel);
+                auto& state = toneStageState[channel];
+                auto blend = startBlend;
+
+                for (size_t sample = 0; sample < numSamples; ++sample)
+                {
+                    const auto x = channelData[sample];
+                    state = (1.0f - a) * x + a * state;
+
+                    if (blend < target)
+                        blend = juce::jmin (target, blend + toneStageBlendStep);
+                    else if (blend > target)
+                        blend = juce::jmax (target, blend - toneStageBlendStep);
+
+                    channelData[sample] = state + blend * (x - state);
+                }
+
+                if (channel + 1 == numChannels)
+                    toneStageBlend = blend;
+            }
+        }
+        else
+        {
+            // Open and settled: keep the filter state following the signal so a
+            // switch back to Classic 808 starts from the current waveform.
+            for (size_t channel = 0; channel < numChannels; ++channel)
+                toneStageState[channel] = block.getChannelPointer (channel)[numSamples - 1];
+        }
+    }
+
     // Bite Tilt: post-clip bidirectional shelf (replaces v0.1's cut-only
     // Tone LPF - see docs/design-brief.md's "Bite" section and the
     // class-level docs in OvertureEngine.h). Skipped entirely when
@@ -650,12 +776,7 @@ void OvertureEngine::processSubBlock (juce::dsp::AudioBlock<float>& block)
     {
         if (std::abs (biteTiltPercent - lastAppliedBiteTiltPercent) > coefficientEpsilonPercent)
         {
-            // Asymmetric by design: the cut direction needs a very large
-            // nominal shelf gain for its v0.1 Tone backward-compatibility
-            // guarantee, the boost direction does not and must not have one
-            // (see biteTiltMaxCutDb/biteTiltMaxBoostDb in OvertureEngine.h).
-            const auto tiltCeilingDb = biteTiltPercent < 0.0f ? biteTiltMaxCutDb : biteTiltMaxBoostDb;
-            const auto tiltDb = (biteTiltPercent * 0.01f) * tiltCeilingDb;
+            const auto tiltDb = (biteTiltPercent * 0.01f) * biteTiltMaxDb;
             // The explicit minus-infinity floor matters: at biteTilt =
             // -100% the requested shelf gain is exactly -100 dB, which is
             // ALSO juce::Decibels::decibelsToGain's default minus-infinity
